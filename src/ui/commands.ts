@@ -3,9 +3,12 @@ import type { DeformMode, LayoutMode, ShadeMode } from '../scene';
 
 export type BufferTab = 'model' | 'shader' | 'outliers';
 
+export type RepresentationMode = 'atlas' | 'mlp-planet';
+
 export type PlaybackMode = 'paused' | 'forward' | 'reverse' | 'pingpong';
 
 export type ParsedCommand =
+  | { type: 'representation'; mode: RepresentationMode; blockIndex?: number; altitude?: 'universe' | 'orbit' | 'mantle' | 'core' }
   | { type: 'layout'; mode: LayoutMode }
   | { type: 'shade'; mode: ShadeMode }
   | { type: 'deform'; mode: DeformMode }
@@ -55,6 +58,14 @@ export const COMMAND_SUGGESTIONS = [
   'layout curtain',
   'layout torus',
   'layout scatter',
+  'planet',
+  'planet B0',
+  'planet B1',
+  'planet universe',
+  'planet orbit',
+  'planet mantle',
+  'planet core',
+  'atlas',
   'zoom layer 0',
   'zoom layer 1',
   'zoom embed',
@@ -164,7 +175,34 @@ export function parseCommand(raw: string, numLayers = 2): ParsedCommand {
     return { type: 'vectors', value: 'toggle' };
   }
 
+  if (cmd === 'planet' || cmd === 'mlp-planet' || cmd === 'planetary') {
+    if (arg1 === 'off' || arg1 === 'atlas' || arg1 === 'exit') {
+      return { type: 'representation', mode: 'atlas' };
+    }
+    let blockIndex: number | undefined;
+    let altitude: 'universe' | 'orbit' | 'mantle' | 'core' | undefined;
+    for (const token of [arg1, arg2]) {
+      if (!token) continue;
+      if (token === 'universe' || token === 'orbit' || token === 'mantle' || token === 'core') {
+        altitude = token;
+      } else {
+        const num = Number(token.replace(/^[bl]/i, ''));
+        if (Number.isInteger(num) && num >= 0 && num < numLayers) {
+          blockIndex = num;
+        }
+      }
+    }
+    return { type: 'representation', mode: 'mlp-planet', blockIndex, altitude };
+  }
+
+  if (cmd === 'atlas') {
+    return { type: 'representation', mode: 'atlas' };
+  }
+
   if (cmd === 'layout' || cmd === 'l') {
+    if (arg1 === 'planet' || arg1 === 'mlp-planet' || arg1 === 'mlp') {
+      return { type: 'representation', mode: 'mlp-planet' };
+    }
     if (arg1 === 'wall' || arg1 === 'terrain' || arg1 === 'table') return { type: 'layout', mode: 'wall' };
     if (arg1 === 'spine' || arg1 === 'stack' || arg1 === 'pods') return { type: 'layout', mode: 'spine' };
     if (arg1 === 'curtain' || arg1 === 'ribbons') return { type: 'layout', mode: 'curtain' };
@@ -172,7 +210,7 @@ export function parseCommand(raw: string, numLayers = 2): ParsedCommand {
     if (arg1 === 'scatter' || arg1 === 'phase' || arg1 === 'cloud') return { type: 'layout', mode: 'scatter' };
     return {
       type: 'error',
-      message: `Unknown layout "${arg1}". Expected: wall | spine | curtain | torus | scatter`,
+      message: `Unknown layout "${arg1}". Expected: wall | spine | curtain | torus | scatter | planet`,
     };
   }
 

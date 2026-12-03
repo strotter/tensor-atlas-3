@@ -34,7 +34,20 @@ import {
   TopBar,
   type BufferTab,
   type PlaybackMode,
+  type RepresentationMode,
 } from './ui';
+import {
+  ALTITUDE_STOPS,
+  computeMlpSnapshot,
+  DEFAULT_PLANETARY_CONFIG,
+  MlpPlanetControls,
+  MlpPlanetScene,
+  PLANETARY_VISUAL_PRESETS,
+  type AltitudeStopId,
+  type MlpProbeSelection,
+  type PlanetaryTelemetry,
+  type PlanetaryVisualConfig,
+} from './experiments/mlpPlanet';
 
 const CONTOUR_PRESETS = [10, 20, 5, 0];
 const GAIN_PRESETS: DeltaGainMode[] = ['auto', '1x', '3x'];
@@ -112,6 +125,19 @@ export const App: React.FC = () => {
   const topChanges = useMemo(() => pair.getTopChangedElements(64), [pair]);
 
   const [activeTab, setActiveTab] = useState<BufferTab>('model');
+  const [representation, setRepresentation] = useState<RepresentationMode>('atlas');
+  const [planetBlockIndex, setPlanetBlockIndex] = useState<number>(0);
+  const [planetConfig, setPlanetConfig] = useState<PlanetaryVisualConfig>(DEFAULT_PLANETARY_CONFIG);
+  const [planetProbe, setPlanetProbe] = useState<MlpProbeSelection>({ mode: 'ensemble', tokenIndex: 0 });
+  const [planetTelemetry, setPlanetTelemetry] = useState<PlanetaryTelemetry>({
+    distance: 40.0,
+    yawDeg: 18,
+    pitchDeg: 17,
+    fps: 60,
+    approach: 0.16,
+    regimeIndex: 0,
+    regimeLabel: 'I · TENSOR UNIVERSE',
+  });
   const [layout, setLayout] = useState<LayoutMode>('wall');
   const [shadeMode, setShadeMode] = useState<ShadeMode>('delta-flow');
   const [deformMode, setDeformMode] = useState<DeformMode>('relief');
@@ -391,6 +417,7 @@ export const App: React.FC = () => {
 
   const switchLayout = useCallback(
     (nextLayout: LayoutMode) => {
+      setRepresentation('atlas');
       setLayout(nextLayout);
       setActiveTab('model');
       setFocusedLayer(null);
@@ -409,6 +436,83 @@ export const App: React.FC = () => {
     },
     [expandedLayer, flyCamera, pair, provider]
   );
+
+  const flyPlanetAltitude = useCallback(
+    (stopId: AltitudeStopId) => {
+      const stop = ALTITUDE_STOPS.find((s) => s.id === stopId) ?? ALTITUDE_STOPS[0];
+      setPlanetConfig((prev) =>
+        prev.approachMode === 'manual' ? { ...prev, manualApproach: stop.targetApproach } : prev
+      );
+      flyCamera(stop.cameraPosition, stop.cameraTarget, 1.25);
+      setStatus({
+        message: `mlp-planet[B${planetBlockIndex}] → ${stop.label} (${stop.shortDesc})`,
+        kind: 'ok',
+      });
+    },
+    [flyCamera, planetBlockIndex]
+  );
+
+  const handleSelectRepresentation = useCallback(
+    (nextMode: RepresentationMode, blockIdx?: number, altitude?: AltitudeStopId) => {
+      setActiveTab('model');
+      setRepresentation(nextMode);
+      if (nextMode === 'mlp-planet') {
+        const targetBlock = blockIdx !== undefined ? blockIdx : planetBlockIndex;
+        if (blockIdx !== undefined) setPlanetBlockIndex(targetBlock);
+        const stop = altitude ? ALTITUDE_STOPS.find((s) => s.id === altitude) : undefined;
+        if (stop) {
+          flyCamera(stop.cameraPosition, stop.cameraTarget, 1.25);
+        }
+        setStatus({
+          message: `experimental view → MLP Planet (Block ${targetBlock}) · scroll toward planet to descend from Tensor Universe → Strata → Synapses → Scalar Core`,
+          kind: 'ok',
+        });
+      } else {
+        const res = computeLayout(layout, provider, expandedLayer, pair);
+        flyCamera(res.defaultCamera.position, res.defaultCamera.target, 1.0);
+        setStatus({ message: `returned to Tensor Atlas (${layout})`, kind: 'info' });
+      }
+    },
+    [expandedLayer, flyCamera, layout, pair, planetBlockIndex, provider]
+  );
+
+  const handleChangePlanetConfig = useCallback((patch: Partial<PlanetaryVisualConfig>) => {
+    setPlanetConfig((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const handleSelectPlanetPreset = useCallback((presetId: string) => {
+    const found = PLANETARY_VISUAL_PRESETS.find((p) => p.id === presetId);
+    if (!found) return;
+    setPlanetConfig((prev) => ({
+      ...prev,
+      ...found.config,
+    }));
+    setStatus({
+      message: `planet preset → ${found.label} (${found.tagline})`,
+      kind: 'ok',
+    });
+  }, []);
+
+  const handleSwitchPlanetBlock = useCallback(
+    (nextBlock: number) => {
+      const clamped = Math.max(0, Math.min(provider.metadata.numLayers - 1, nextBlock));
+      setPlanetBlockIndex(clamped);
+      const mlpStats = tensorStats.find(
+        (t) => t.layerIndex === clamped && t.component === 'mlp_in' && !t.isBias
+      );
+      if (mlpStats) setSelectedTileIndex(mlpStats.dominantElementIndex);
+      setStatus({
+        message: `mlp-planet target → Block ${clamped} MLP (32 → 64 [GELU] → 32)`,
+        kind: 'ok',
+      });
+    },
+    [provider.metadata.numLayers, tensorStats]
+  );
+
+  const planetSnapshot = useMemo(() => {
+    if (representation !== 'mlp-planet') return null;
+    return computeMlpSnapshot(pair, planetBlockIndex, alpha, planetProbe);
+  }, [representation, pair, planetBlockIndex, alpha, planetProbe]);
 
   const zoomToLayer = useCallback(
     (layerIdx: number, preferSpineExpand = false) => {
@@ -450,10 +554,16 @@ export const App: React.FC = () => {
     setFocusedLayer(null);
     setExpandedLayer(null);
     setActiveTab('model');
+    if (representation === 'mlp-planet') {
+      setPlanetConfig((prev) => ({ ...prev, approachMode: 'camera' }));
+      flyCamera([11.5, 11.5, 36.5], [0, 0, 0], 1.1);
+      setStatus({ message: `camera reset (mlp-planet B${planetBlockIndex})`, kind: 'info' });
+      return;
+    }
     const res = computeLayout(layout, provider, null, pair);
     flyCamera(res.defaultCamera.position, res.defaultCamera.target, 0.95);
     setStatus({ message: `camera & focus reset (${layout})`, kind: 'info' });
-  }, [flyCamera, layout, pair, provider]);
+  }, [flyCamera, layout, pair, planetBlockIndex, provider, representation]);
 
   const handleSelectTile = useCallback(
     (tileIndex: number) => {
@@ -472,6 +582,17 @@ export const App: React.FC = () => {
       setActiveTab('model');
       setSelectedTileIndex(st.dominantElementIndex);
       setFocusedLayer(st.layerIndex);
+      if (representation === 'mlp-planet') {
+        if (st.layerIndex >= 0 && st.layerIndex < provider.metadata.numLayers && st.group === 'mlp') {
+          setPlanetBlockIndex(st.layerIndex);
+          flyPlanetAltitude('mantle');
+        }
+        setStatus({
+          message: `${st.tensorId} · rms|Δ|=${st.rmsDelta.toFixed(4)} · max|Δ|=${st.maxAbsDelta.toFixed(4)} · coh=${st.meanCoherence.toFixed(2)} · flips=${st.signFlipCount}`,
+          kind: 'ok',
+        });
+        return;
+      }
       const res = activeLayoutRef.current ?? computeLayout(layout, provider, expandedLayer, pair);
       const center = res.tensorCenters.get(st.tensorId);
       if (center) {
@@ -482,7 +603,7 @@ export const App: React.FC = () => {
         kind: 'ok',
       });
     },
-    [expandedLayer, flyCamera, layout, pair, provider]
+    [expandedLayer, flyCamera, flyPlanetAltitude, layout, pair, provider, representation]
   );
 
   const handleJumpToElement = useCallback(
@@ -525,6 +646,9 @@ export const App: React.FC = () => {
     (raw: string) => {
       const parsed = parseCommand(raw, provider.metadata.numLayers);
       switch (parsed.type) {
+        case 'representation':
+          handleSelectRepresentation(parsed.mode, parsed.blockIndex, parsed.altitude);
+          break;
         case 'experiment':
           handleSelectExperiment(parsed.id);
           break;
@@ -604,6 +728,7 @@ export const App: React.FC = () => {
       handleChangeSteps,
       handleResetView,
       handleSelectExperiment,
+      handleSelectRepresentation,
       handleSelectTensorStats,
       layout,
       provider.metadata.numLayers,
@@ -665,6 +790,9 @@ export const App: React.FC = () => {
         case '5':
           switchLayout('scatter');
           break;
+        case '6':
+          handleSelectRepresentation(representation === 'mlp-planet' ? 'atlas' : 'mlp-planet');
+          break;
         case 'd':
           setShadeMode('delta-flow');
           setStatus({ message: 'shader → delta-flow', kind: 'ok' });
@@ -698,7 +826,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab, handleJumpEndpoint, handleResetView, setAlphaImmediate, showHelp, switchLayout]);
+  }, [activeTab, handleJumpEndpoint, handleResetView, handleSelectRepresentation, representation, setAlphaImmediate, showHelp, switchLayout]);
 
   const selectedTile = allTiles[selectedTileIndex] ?? allTiles[0];
 
@@ -738,6 +866,9 @@ export const App: React.FC = () => {
         summary={pair.summary}
         experimentId={experimentId}
         activeTab={activeTab}
+        representation={representation}
+        planetBlockIndex={planetBlockIndex}
+        planetApproach={representation === 'mlp-planet' ? planetTelemetry.approach : undefined}
         layout={layout}
         shadeMode={shadeMode}
         deformMode={deformMode}
@@ -745,7 +876,7 @@ export const App: React.FC = () => {
         contours={contours}
         morphProgress={morphProgress}
         instanceCount={allTiles.length}
-        telemetry={telemetry}
+        telemetry={representation === 'mlp-planet' ? planetTelemetry : telemetry}
         showLandmarkPins={showLandmarkPins}
         showDeltaVectors={showDeltaVectors}
         drawersOpen={drawersOpen}
@@ -753,6 +884,7 @@ export const App: React.FC = () => {
         onSelectSource={handleSelectSource}
         onSelectExperiment={handleSelectExperiment}
         onSelectTab={setActiveTab}
+        onSelectRepresentation={(m) => handleSelectRepresentation(m)}
         onSelectLayout={switchLayout}
         onSelectShade={(m) => {
           setShadeMode(m);
@@ -771,30 +903,65 @@ export const App: React.FC = () => {
       />
 
       <main className="viewport-stage">
-        <AtlasScene
-          pair={pair}
-          layoutSourceKey={sourceMode === 'recorded' ? 'recorded' : `synthetic:${experimentId}`}
-          layout={layout}
-          shadeMode={shadeMode}
-          deformMode={deformMode}
-          gainMode={gainMode}
-          alpha={alpha}
-          alphaRef={alphaRef}
-          direction={direction}
-          contours={contours}
-          selectedTileIndex={selectedTile.globalIndex}
-          hoveredTileIndex={hoveredTileIndex}
-          focusedLayer={focusedLayer}
-          expandedLayer={expandedLayer}
-          showLandmarkPins={showLandmarkPins && activeTab === 'model'}
-          showDeltaVectors={showDeltaVectors}
-          cameraFlight={cameraFlight}
-          onSelectTile={handleSelectTile}
-          onHoverTile={setHoveredTileIndex}
-          onLayoutComputed={handleLayoutComputed}
-          onMorphProgress={setMorphProgress}
-          onCameraTelemetry={setTelemetry}
-        />
+        {representation === 'mlp-planet' && planetSnapshot ? (
+          <>
+            <MlpPlanetScene
+              snapshot={planetSnapshot}
+              config={planetConfig}
+              showLandmarkPins={showLandmarkPins && activeTab === 'model'}
+              cameraFlight={cameraFlight}
+              selectedTileIndex={selectedTile.globalIndex}
+              onSelectElement={(globalIndex, statusText) => {
+                setSelectedTileIndex(globalIndex);
+                if (statusText) {
+                  setStatus({ message: statusText, kind: 'info' });
+                } else {
+                  handleSelectTile(globalIndex);
+                }
+              }}
+              onSwitchBlock={handleSwitchPlanetBlock}
+              onTelemetry={setPlanetTelemetry}
+            />
+            {activeTab === 'model' && (
+              <MlpPlanetControls
+                snapshot={planetSnapshot}
+                config={planetConfig}
+                probe={planetProbe}
+                telemetry={planetTelemetry}
+                onChangeConfig={handleChangePlanetConfig}
+                onSelectPreset={handleSelectPlanetPreset}
+                onChangeProbe={setPlanetProbe}
+                onSwitchBlock={handleSwitchPlanetBlock}
+                onFlyToAltitude={flyPlanetAltitude}
+              />
+            )}
+          </>
+        ) : (
+          <AtlasScene
+            pair={pair}
+            layoutSourceKey={sourceMode === 'recorded' ? 'recorded' : `synthetic:${experimentId}`}
+            layout={layout}
+            shadeMode={shadeMode}
+            deformMode={deformMode}
+            gainMode={gainMode}
+            alpha={alpha}
+            alphaRef={alphaRef}
+            direction={direction}
+            contours={contours}
+            selectedTileIndex={selectedTile.globalIndex}
+            hoveredTileIndex={hoveredTileIndex}
+            focusedLayer={focusedLayer}
+            expandedLayer={expandedLayer}
+            showLandmarkPins={showLandmarkPins && activeTab === 'model'}
+            showDeltaVectors={showDeltaVectors}
+            cameraFlight={cameraFlight}
+            onSelectTile={handleSelectTile}
+            onHoverTile={setHoveredTileIndex}
+            onLayoutComputed={handleLayoutComputed}
+            onMorphProgress={setMorphProgress}
+            onCameraTelemetry={setTelemetry}
+          />
+        )}
 
         {/* Floating Temporal Transport & Scrubber Dock */}
         {activeTab === 'model' && (
@@ -824,7 +991,7 @@ export const App: React.FC = () => {
         )}
 
         {/* Bottom-right Shader Legend & Spine Quick Expand */}
-        {activeTab === 'model' && (
+        {activeTab === 'model' && representation === 'atlas' && (
           <div className="viewport-hud-corner">
             {layout === 'spine' && (
               <div className="spine-quick-chip">
@@ -855,6 +1022,7 @@ export const App: React.FC = () => {
 
         <BufferOverlays
           activeTab={activeTab}
+          representation={representation}
           shadeMode={shadeMode}
           deformMode={deformMode}
           alpha={alpha}

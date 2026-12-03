@@ -1610,3 +1610,344 @@ input {
   border-color: var(--border-mid);
   background: rgba(255, 255, 255, 0.04);
 }
+
+
+/* ============================================================================
+   EXPERIMENTAL MLP PLANET REPRESENTATION
+   ============================================================================ */
+.hud-chip--planet {
+  border-color: rgba(124, 162, 255, 0.42);
+  color: #a8c7ff;
+  background: rgba(52, 92, 185, 0.14);
+}
+
+.hud-chip--planet:hover {
+  border-color: var(--cyan);
+  color: #e8f7ff;
+  background: rgba(56, 226, 255, 0.16);
+}
+
+.hud-chip--active-planet {
+  border-color: var(--cyan);
+  color: #eefaff;
+  background: linear-gradient(135deg, rgba(56, 226, 255, 0.24), rgba(162, 92, 255, 0.24));
+  box-shadow: 0 0 10px rgba(56, 226, 255, 0.25);
+}
+
+/* Top-Left Approach Altitude & Regime HUD */
+.planet-hud-top-left {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 22;
+  width: 292px;
+  background: rgba(8, 13, 22, 0.84);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(56, 226, 255, 0.28);
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+.planet-hud-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.planet-hud-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.planet-orb-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cyan);
+  box-shadow: 0 0 8px var(--cyan);
+}
+
+.planet-hud-title {
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  font-size: 10.5px;
+  color: #eef6ff;
+}
+
+.planet-block-tabs {
+  margin-left: auto;
+  display: flex;
+  gap: 3px;
+}
+
+.planet-regime-badge {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.planet-approach-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.planet-approach-track {
+  width: 100%;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  border-radius: 2px;
+}
+
+.planet-approach-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #2d72d2, #38e2ff 55%, #f5b342 100%);
+  transition: width 0.12s linear;
+}
+
+.planet-altitude-stops {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+}
+
+.planet-stop-btn {
+  background: rgba(15, 23, 36, 0.85);
+  border: 1px solid var(--border-dim);
+  color: var(--fg-muted);
+  padding: 2px 3px;
+  font-size: 9.5px;
+  cursor: pointer;
+  text-align: center;
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
+}
+
+.planet-stop-btn:hover {
+  border-color: var(--border-bright);
+  color: var(--fg-primary);
+}
+
+.planet-stop-btn--active {
+  border-color: var(--cyan);
+  color: var(--cyan);
+  background: rgba(56, 226, 255, 0.13);
+}
+
+.planet-metrics-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.8px;
+  color: var(--fg-muted);
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  padding-top: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Top-Right Collapsible Visual Transition Lab */
+.planet-lab-panel {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 22;
+  width: 282px;
+  max-height: calc(100% - 110px);
+  display: flex;
+  flex-direction: column;
+  background: rgba(8, 13, 22, 0.86);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--border-mid);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+
+.planet-lab-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 10px;
+  background: rgba(16, 24, 38, 0.9);
+  border: none;
+  border-bottom: 1px solid var(--border-dim);
+  cursor: pointer;
+  text-align: left;
+}
+
+.planet-lab-toggle-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--cyan);
+}
+
+.planet-lab-toggle-meta {
+  font-size: 9.5px;
+  color: var(--fg-muted);
+}
+
+.planet-lab-body {
+  padding: 8px 10px 10px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.plab-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.plab-label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.plab-label {
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--fg-dim);
+}
+
+.plab-val {
+  font-size: 9.8px;
+  color: var(--cyan);
+  font-variant-numeric: tabular-nums;
+}
+
+.plab-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+}
+
+.plab-preset-btn {
+  text-align: left;
+  padding: 3px 6px;
+}
+
+.plab-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.plab-sep {
+  color: var(--border-mid);
+  font-size: 10px;
+}
+
+.plab-sliders {
+  gap: 6px;
+  border-top: 1px solid var(--border-dim);
+  padding-top: 6px;
+}
+
+.plab-slider-row {
+  display: grid;
+  grid-template-columns: 88px 1fr 34px;
+  align-items: center;
+  gap: 6px;
+}
+
+.plab-slider {
+  width: 100%;
+  accent-color: var(--cyan);
+  height: 4px;
+  cursor: pointer;
+}
+
+.plab-slider--inline {
+  width: 82px;
+  margin-left: 2px;
+}
+
+.plab-approach-override {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  padding-top: 6px;
+}
+
+/* 3D Diegetic Planetary Tags */
+.planet-beacon-tag {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 4px 10px;
+  background: rgba(6, 12, 22, 0.78);
+  border: 1px solid rgba(56, 226, 255, 0.42);
+  white-space: nowrap;
+  box-shadow: 0 0 18px rgba(56, 226, 255, 0.16);
+}
+
+.pb-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  color: #e8f8ff;
+}
+
+.pb-dims {
+  font-size: 9px;
+  color: var(--amber);
+}
+
+.planet-universe-tag {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 2px 7px;
+  background: rgba(7, 11, 20, 0.72);
+  border: 1px solid rgba(104, 148, 198, 0.35);
+  white-space: nowrap;
+}
+
+.planet-universe-tag--mlp {
+  border-color: rgba(245, 179, 66, 0.52);
+}
+
+.put-name {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: #cde0f5;
+}
+
+.put-sub {
+  font-size: 8.5px;
+  color: var(--fg-muted);
+}
+
+.planet-stratum-tag {
+  padding: 2px 7px;
+  background: rgba(7, 13, 24, 0.72);
+  border: 1px solid rgba(56, 226, 255, 0.32);
+  color: #9fe7ff;
+  font-size: 9px;
+  letter-spacing: 0.07em;
+  white-space: nowrap;
+}
+
+.planet-stratum-tag--hidden {
+  border-color: rgba(245, 179, 66, 0.42);
+  color: #ffd588;
+}
+
+.planet-stratum-tag--out {
+  border-color: rgba(47, 214, 138, 0.42);
+  color: #8bf0bf;
+}

@@ -1,10 +1,12 @@
 import React, { useMemo } from 'react';
 import type { TemporalElementView, TemporalSummary } from '../data';
 import { ATLAS_GLSL_SOURCE, type DeformMode, type ShadeMode } from '../scene';
-import type { BufferTab } from './commands';
+import { PLANETARY_GLSL_SOURCE } from '../experiments/mlpPlanet';
+import type { BufferTab, RepresentationMode } from './commands';
 
 export interface BufferOverlaysProps {
   activeTab: BufferTab;
+  representation: RepresentationMode;
   shadeMode: ShadeMode;
   deformMode: DeformMode;
   alpha: number;
@@ -29,6 +31,7 @@ function fmtS(v: number): string {
 
 export const BufferOverlays: React.FC<BufferOverlaysProps> = ({
   activeTab,
+  representation,
   shadeMode,
   deformMode,
   alpha,
@@ -45,7 +48,10 @@ export const BufferOverlays: React.FC<BufferOverlaysProps> = ({
   onSelectShade,
   onJumpToElement,
 }) => {
-  const glslLines = useMemo(() => ATLAS_GLSL_SOURCE.split('\n'), []);
+  const glslLines = useMemo(
+    () => (representation === 'mlp-planet' ? PLANETARY_GLSL_SOURCE : ATLAS_GLSL_SOURCE).split('\n'),
+    [representation]
+  );
 
   return (
     <>
@@ -53,7 +59,9 @@ export const BufferOverlays: React.FC<BufferOverlaysProps> = ({
         <div className="buffer-overlay">
           <div className="overlay-header">
             <div className="overlay-title-group">
-              <span className="pane-cmd">2:atlas.glsl</span>
+              <span className="pane-cmd">
+                {representation === 'mlp-planet' ? '2:mlp-planet.glsl' : '2:atlas.glsl'}
+              </span>
               <span className="overlay-meta">
                 uShadeMode={shadeMode} · uDeformMode={deformMode} · uAlpha={alpha.toFixed(2)} ·
                 uDir={direction > 0 ? '+1' : '-1'} · uContours={contours} · uMorph=
@@ -212,6 +220,9 @@ export const BufferOverlays: React.FC<BufferOverlaysProps> = ({
                     <code>:layout wall | spine | curtain | torus | scatter</code> — morph 3D topology
                   </li>
                   <li>
+                    <code>:planet [B0|B1] [universe|orbit|mantle|core]</code> — experimental planetary MLP view
+                  </li>
+                  <li>
                     <code>:zoom layer 0 | 1 | embed | output</code> · <code>:select B1.mlp0.w</code>
                   </li>
                 </ul>
@@ -229,7 +240,7 @@ export const BufferOverlays: React.FC<BufferOverlaysProps> = ({
                     <code>[</code> / <code>]</code> — step α backward / forward by 0.05
                   </li>
                   <li>
-                    <code>1..5</code> — instant layout morph (wall, spine, curtain, torus, scatter)
+                    <code>1..5</code> — instant layout morph (wall, spine, curtain, torus, scatter) · <code>6</code> — MLP Planet
                   </li>
                   <li>
                     <code>d / e / s / c / t</code> — delta-flow / state-echo / sign-crossing / coherence / tensor-energy

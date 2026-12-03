@@ -10,4 +10,5 @@ export {
   type BufferTab,
   type ParsedCommand,
   type PlaybackMode,
+  type RepresentationMode,
 } from './commands';

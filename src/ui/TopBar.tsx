@@ -6,7 +6,7 @@ import {
   type TemporalSummary,
 } from '../data';
 import type { CameraTelemetry, DeformMode, DeltaGainMode, LayoutMode, ShadeMode } from '../scene';
-import type { BufferTab } from './commands';
+import type { BufferTab, RepresentationMode } from './commands';
 
 export interface TopBarProps {
   sourceMode: 'synthetic' | 'recorded';
@@ -15,6 +15,9 @@ export interface TopBarProps {
   summary: TemporalSummary;
   experimentId: ExperimentId;
   activeTab: BufferTab;
+  representation: RepresentationMode;
+  planetBlockIndex: number;
+  planetApproach?: number;
   layout: LayoutMode;
   shadeMode: ShadeMode;
   deformMode: DeformMode;
@@ -30,6 +33,7 @@ export interface TopBarProps {
   onSelectSource: (source: 'synthetic' | 'recorded') => void;
   onSelectExperiment: (id: ExperimentId) => void;
   onSelectTab: (tab: BufferTab) => void;
+  onSelectRepresentation: (mode: RepresentationMode) => void;
   onSelectLayout: (mode: LayoutMode) => void;
   onSelectShade: (mode: ShadeMode) => void;
   onSelectDeform: (mode: DeformMode) => void;
@@ -70,6 +74,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   summary,
   experimentId,
   activeTab,
+  representation,
+  planetBlockIndex,
+  planetApproach,
   layout,
   shadeMode,
   deformMode,
@@ -85,6 +92,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSelectSource,
   onSelectExperiment,
   onSelectTab,
+  onSelectRepresentation,
   onSelectLayout,
   onSelectShade,
   onSelectDeform,
@@ -152,12 +160,19 @@ export const TopBar: React.FC<TopBarProps> = ({
           </span>
           <span className="tele-divider">|</span>
           <span className="tele-group">
-            <span className="tele-k">layout</span>
+            <span className="tele-k">{representation === 'mlp-planet' ? 'view' : 'layout'}</span>
             <span className="tele-v tele-v--accent">
-              {layout}
-              {layout === 'spine' && expandedLayer !== null ? `[B${expandedLayer}]` : ''}
+              {representation === 'mlp-planet'
+                ? `mlp-planet[B${planetBlockIndex}]`
+                : `${layout}${layout === 'spine' && expandedLayer !== null ? `[B${expandedLayer}]` : ''}`}
             </span>
-            {morphProgress < 0.99 && (
+            {representation === 'mlp-planet' && planetApproach !== undefined && (
+              <>
+                <span className="tele-k">depth</span>
+                <span className="tele-v tele-v--warn">{Math.round(planetApproach * 100)}%</span>
+              </>
+            )}
+            {representation === 'atlas' && morphProgress < 0.99 && (
               <>
                 <span className="tele-k">morph</span>
                 <span className="tele-v tele-v--warn">{morphProgress.toFixed(2)}</span>
@@ -177,12 +192,22 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               key={opt.id}
               type="button"
-              className={`hud-chip ${layout === opt.id ? 'hud-chip--active' : ''}`}
+              className={`hud-chip ${representation === 'atlas' && layout === opt.id ? 'hud-chip--active' : ''}`}
               onClick={() => onSelectLayout(opt.id)}
             >
               {opt.label}
             </button>
           ))}
+          <button
+            type="button"
+            className={`hud-chip hud-chip--planet ${representation === 'mlp-planet' ? 'hud-chip--active-planet' : ''}`}
+            onClick={() =>
+              onSelectRepresentation(representation === 'mlp-planet' ? 'atlas' : 'mlp-planet')
+            }
+            title="Isolated experimental planetary MLP representation (key: 6 · :planet)"
+          >
+            ◉ mlp-planet
+          </button>
         </div>
 
         <span className="ctrl-divider" />
