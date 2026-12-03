@@ -114,7 +114,7 @@ export const CommandLine: React.FC<CommandLineProps> = ({
             setHistIdx(-1);
           }}
           onKeyDown={handleKeyDown}
-          placeholder="exp sign-reversals | shade coherence-field | deform bipolar-delta | play pingpong | step 400 1600 | help"
+          placeholder="exp sign-reversals | shade coherence-field | deform bipolar-delta | play pingpong | step 400 1600 | glimmer toggle | help"
           aria-label="Vi command line"
           spellCheck={false}
           autoComplete="off"

@@ -5,6 +5,7 @@ import { Html } from '@react-three/drei';
 import gsap from 'gsap';
 import type { TemporalCheckpointPair, TileSummary } from '../data';
 import { computeLayout, type LayoutMode, type LayoutResult } from './layouts';
+import { TensorCompanion } from './TensorCompanion';
 import {
   DEFORM_MODE_INDEX,
   parseAtlasShaders,
@@ -32,6 +33,8 @@ export interface AtlasMeshProps {
   expandedLayer: number | null;
   showLandmarkPins: boolean;
   showDeltaVectors: boolean;
+  showGlimmer: boolean;
+  focusTarget: React.MutableRefObject<THREE.Vector3>;
   onSelectTile: (tileIndex: number) => void;
   onHoverTile: (tileIndex: number | null) => void;
   onLayoutComputed: (result: LayoutResult) => void;
@@ -183,6 +186,8 @@ export const AtlasMesh: React.FC<AtlasMeshProps> = ({
   expandedLayer,
   showLandmarkPins,
   showDeltaVectors,
+  showGlimmer,
+  focusTarget,
   onSelectTile,
   onHoverTile,
   onLayoutComputed,
@@ -601,6 +606,17 @@ export const AtlasMesh: React.FC<AtlasMeshProps> = ({
         onPointerOut={handlePointerOut}
         onClick={handleClick}
       />
+
+      {showGlimmer && (
+        <TensorCompanion
+          pair={pair}
+          layout={activeLayout}
+          morphProgress={morphStateRef}
+          focusTarget={focusTarget}
+          selected={selectedView}
+          hovered={hoveredView}
+        />
+      )}
 
       {/* Architectural Blueprint Frames / Conduits / Phase-Space Axes */}
       <lineSegments geometry={filamentGeo} frustumCulled={false}>

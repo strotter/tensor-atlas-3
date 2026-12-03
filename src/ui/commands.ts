@@ -22,6 +22,7 @@ export type ParsedCommand =
   | { type: 'zoom_reset' }
   | { type: 'select_tensor'; query: string }
   | { type: 'pins'; value: 'on' | 'off' | 'toggle' }
+  | { type: 'glimmer'; value: 'on' | 'off' | 'toggle' }
   | { type: 'drawer'; value: 'open' | 'close' | 'toggle' }
   | { type: 'buf'; tab: BufferTab }
   | { type: 'help' }
@@ -77,6 +78,7 @@ export const COMMAND_SUGGESTIONS = [
   'vectors toggle',
   'contours 10',
   'pins toggle',
+  'glimmer toggle',
   'drawer toggle',
   'buf 1',
   'buf 2',
@@ -95,6 +97,13 @@ export function parseCommand(raw: string, numLayers = 2): ParsedCommand {
   const cmd = parts[0].toLowerCase();
   const arg1 = parts[1]?.toLowerCase() ?? '';
   const arg2 = parts[2]?.toLowerCase() ?? '';
+
+  if (cmd === 'glimmer' || cmd === 'companion' || cmd === 'pet') {
+    if (arg1 === 'on' || arg1 === '1') return { type: 'glimmer', value: 'on' };
+    if (arg1 === 'off' || arg1 === '0') return { type: 'glimmer', value: 'off' };
+    if (!arg1 || arg1 === 'toggle') return { type: 'glimmer', value: 'toggle' };
+    return { type: 'error', message: 'Expected :glimmer on | off | toggle' };
+  }
 
   if (cmd === 'exp' || cmd === 'experiment' || cmd === 'e') {
     if (arg1.startsWith('train') || arg1.startsWith('traj') || arg1 === 'seq') {

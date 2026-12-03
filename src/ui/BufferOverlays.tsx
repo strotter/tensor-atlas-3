@@ -225,6 +225,9 @@ export const BufferOverlays: React.FC<BufferOverlaysProps> = ({
                   <li>
                     <code>:zoom layer 0 | 1 | embed | output</code> · <code>:select B1.mlp0.w</code>
                   </li>
+                  <li>
+                    <code>:glimmer on | off | toggle</code> — wake or dismiss Glimmer, the curious tensor companion
+                  </li>
                 </ul>
               </div>
               <div>

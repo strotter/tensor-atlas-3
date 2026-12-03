@@ -28,6 +28,7 @@ export interface TopBarProps {
   telemetry: CameraTelemetry;
   showLandmarkPins: boolean;
   showDeltaVectors: boolean;
+  showGlimmer: boolean;
   drawersOpen: boolean;
   expandedLayer: number | null;
   onSelectSource: (source: 'synthetic' | 'recorded') => void;
@@ -41,6 +42,7 @@ export interface TopBarProps {
   onCycleContours: () => void;
   onTogglePins: () => void;
   onToggleVectors: () => void;
+  onToggleGlimmer: () => void;
   onToggleDrawers: () => void;
   onResetView: () => void;
 }
@@ -87,6 +89,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   telemetry,
   showLandmarkPins,
   showDeltaVectors,
+  showGlimmer,
   drawersOpen,
   expandedLayer,
   onSelectSource,
@@ -100,6 +103,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onCycleContours,
   onTogglePins,
   onToggleVectors,
+  onToggleGlimmer,
   onToggleDrawers,
   onResetView,
 }) => {
@@ -243,6 +247,15 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
 
         <div className="chip-strip chip-strip--right">
+          <button
+            type="button"
+            className={`hud-chip ${showGlimmer ? 'hud-chip--active-glimmer' : ''}`}
+            onClick={onToggleGlimmer}
+            title="Wake or dismiss Glimmer, the tensor atlas companion (:glimmer toggle)"
+            aria-pressed={showGlimmer}
+          >
+            ✦ Glimmer:{showGlimmer ? 'on' : 'off'}
+          </button>
           <button
             type="button"
             className="hud-chip"

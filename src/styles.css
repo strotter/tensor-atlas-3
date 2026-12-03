@@ -1263,6 +1263,13 @@ input {
   color: var(--magenta);
 }
 
+.hud-chip--active-glimmer {
+  background: #102b31;
+  border-color: #79ece2;
+  color: #a5fff1;
+  box-shadow: inset 0 0 8px rgb(76 221 211 / 14%);
+}
+
 .mini-btn--amber {
   border-color: var(--amber);
   color: var(--amber);
