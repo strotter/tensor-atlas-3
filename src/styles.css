@@ -1360,6 +1360,13 @@ input {
   border: 1px solid var(--border-dim);
 }
 
+.loss-readout {
+  color: var(--fg-muted);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .endpoint-btn {
   display: inline-flex;
   align-items: center;

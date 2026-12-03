@@ -9,6 +9,8 @@ import type { CameraTelemetry, DeformMode, DeltaGainMode, LayoutMode, ShadeMode 
 import type { BufferTab } from './commands';
 
 export interface TopBarProps {
+  sourceMode: 'synthetic' | 'recorded';
+  recordedLoading: boolean;
   metadata: ModelMetadata;
   summary: TemporalSummary;
   experimentId: ExperimentId;
@@ -25,6 +27,7 @@ export interface TopBarProps {
   showDeltaVectors: boolean;
   drawersOpen: boolean;
   expandedLayer: number | null;
+  onSelectSource: (source: 'synthetic' | 'recorded') => void;
   onSelectExperiment: (id: ExperimentId) => void;
   onSelectTab: (tab: BufferTab) => void;
   onSelectLayout: (mode: LayoutMode) => void;
@@ -61,6 +64,8 @@ const DEFORM_OPTIONS: { id: DeformMode; label: string }[] = [
 ];
 
 export const TopBar: React.FC<TopBarProps> = ({
+  sourceMode,
+  recordedLoading,
   metadata,
   summary,
   experimentId,
@@ -77,6 +82,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   showDeltaVectors,
   drawersOpen,
   expandedLayer,
+  onSelectSource,
   onSelectExperiment,
   onSelectTab,
   onSelectLayout,
@@ -263,25 +269,50 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </div>
 
-      {/* Row 3: Synthetic Experiments Bench */}
+      {/* Row 3: Data source and synthetic experiments */}
       <div className="topbar-row topbar-row--experiments">
         <div className="chip-strip">
-          <span className="strip-label">:exp</span>
-          {SYNTHETIC_EXPERIMENTS.map((exp) => (
-            <button
-              key={exp.id}
-              type="button"
-              className={`hud-chip hud-chip--exp ${experimentId === exp.id ? 'hud-chip--active' : ''}`}
-              onClick={() => onSelectExperiment(exp.id)}
-              title={`${exp.name}: ${exp.description}`}
-            >
-              {exp.shortLabel}
-            </button>
-          ))}
+          <span className="strip-label">:source</span>
+          <button
+            type="button"
+            className={`hud-chip ${sourceMode === 'synthetic' ? 'hud-chip--active' : ''}`}
+            onClick={() => onSelectSource('synthetic')}
+          >
+            synthetic
+          </button>
+          <button
+            type="button"
+            className={`hud-chip ${sourceMode === 'recorded' ? 'hud-chip--active-amber' : ''}`}
+            onClick={() => onSelectSource('recorded')}
+          >
+            recorded{recordedLoading ? ' · loading' : ''}
+          </button>
         </div>
-        <div className="exp-tagline" title={summary.experimentName}>
-          {SYNTHETIC_EXPERIMENTS.find((e) => e.id === experimentId)?.tagline}
-        </div>
+        {sourceMode === 'synthetic' ? (
+          <div className="chip-strip">
+            <span className="strip-label">:exp</span>
+            {SYNTHETIC_EXPERIMENTS.map((exp) => (
+              <button
+                key={exp.id}
+                type="button"
+                className={`hud-chip hud-chip--exp ${experimentId === exp.id ? 'hud-chip--active' : ''}`}
+                onClick={() => onSelectExperiment(exp.id)}
+                title={`${exp.name}: ${exp.description}`}
+              >
+                {exp.shortLabel}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="exp-tagline" title="Recorded arithmetic-motif parameter checkpoints and training loss">
+            RECORDED · arithmetic-motif-v32 · select A → B checkpoint steps
+          </div>
+        )}
+        {sourceMode === 'synthetic' && (
+          <div className="exp-tagline" title={summary.experimentName}>
+            {SYNTHETIC_EXPERIMENTS.find((e) => e.id === experimentId)?.tagline}
+          </div>
+        )}
       </div>
     </header>
   );

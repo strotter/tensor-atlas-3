@@ -9,6 +9,14 @@ export {
 } from './materializedProvider';
 export { analyzeTemporalPair } from './temporalAnalysis';
 export {
+  fetchRecordedMetadata,
+  loadRecordedTemporalPair,
+  nearestRecordedStep,
+  type RecordedCheckpointMetadata,
+  type RecordedTemporalPair,
+  type RecordedTrainingLoss,
+} from './recordedCheckpoints';
+export {
   buildSyntheticExperimentPair,
   getExperimentSpec,
   SYNTHETIC_EXPERIMENTS,

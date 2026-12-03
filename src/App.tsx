@@ -3,6 +3,11 @@ import {
   ARITHMETIC_MODEL_CONFIG,
   getExperimentSpec,
   getTemporalExperimentPair,
+  fetchRecordedMetadata,
+  loadRecordedTemporalPair,
+  nearestRecordedStep,
+  type RecordedCheckpointMetadata,
+  type RecordedTemporalPair,
   type ExperimentId,
   type TemporalElementView,
   type TemporalTensorStats,
@@ -84,14 +89,21 @@ function computeCameraForLayer(
 }
 
 export const App: React.FC = () => {
+  const [sourceMode, setSourceMode] = useState<'synthetic' | 'recorded'>('synthetic');
   const [experimentId, setExperimentId] = useState<ExperimentId>('training-sequence');
   const [stepA, setStepA] = useState<number>(400);
   const [stepB, setStepB] = useState<number>(1600);
 
-  const pair = useMemo(
+  const syntheticPair = useMemo(
     () => getTemporalExperimentPair(experimentId, stepA, stepB),
     [experimentId, stepA, stepB]
   );
+  const [recordedPairState, setRecordedPairState] = useState<RecordedTemporalPair | null>(null);
+  const pair = sourceMode === 'recorded' && recordedPairState ? recordedPairState.pair : syntheticPair;
+  const [recordedMetadata, setRecordedMetadata] = useState<RecordedCheckpointMetadata | null>(null);
+  const recordedMetadataRef = useRef<RecordedCheckpointMetadata | null>(null);
+  const [recordedLoading, setRecordedLoading] = useState(false);
+  const loadGenerationRef = useRef(0);
 
   const provider = pair.providerA;
   const allTiles = useMemo(() => provider.getAllTiles(), [provider]);
@@ -138,6 +150,70 @@ export const App: React.FC = () => {
       '2L·2H·d32·mlp64 temporal atlas ready · scrub α (A↔B), switch :exp experiments, or press Space to animate',
     kind: 'info',
   });
+
+  // Fetch selected recorded endpoints as one transaction. Until both providers validate,
+  // the currently committed pair remains intact in the scene.
+  useEffect(() => {
+    if (sourceMode !== 'recorded') {
+      setRecordedLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+    const generation = ++loadGenerationRef.current;
+    const isCurrent = () => active && generation === loadGenerationRef.current;
+    setRecordedLoading(true);
+
+    const load = async () => {
+      try {
+        let metadata = recordedMetadataRef.current;
+        if (!metadata) {
+          metadata = await fetchRecordedMetadata(controller.signal);
+          if (!isCurrent()) return;
+          recordedMetadataRef.current = metadata;
+          setRecordedMetadata(metadata);
+        }
+
+        const nextA = nearestRecordedStep(stepA, metadata.parameter_steps);
+        const nextB = nearestRecordedStep(stepB, metadata.parameter_steps);
+        if (nextA !== stepA || nextB !== stepB) {
+          setStepA(nextA);
+          setStepB(nextB);
+          return;
+        }
+
+        const loadedPair = await loadRecordedTemporalPair(
+          metadata,
+          nextA,
+          nextB,
+          controller.signal
+        );
+        if (!isCurrent()) return;
+        setRecordedPairState(loadedPair);
+        setSelectedTileIndex(loadedPair.pair.summary.dominantElementIndex);
+        setRecordedLoading(false);
+        setStatus({
+          message: `recorded checkpoints → step ${nextA} → step ${nextB} · max|Δ|=${loadedPair.pair.summary.globalMaxAbsDelta.toFixed(4)}`,
+          kind: 'ok',
+        });
+      } catch (error) {
+        if (!isCurrent() || (error instanceof DOMException && error.name === 'AbortError')) return;
+        setRecordedLoading(false);
+        setStatus({
+          message: `recorded checkpoint load failed · ${error instanceof Error ? error.message : String(error)}`,
+          kind: 'error',
+        });
+      }
+    };
+
+    void load();
+    return () => {
+      active = false;
+      controller.abort();
+      if (loadGenerationRef.current === generation) loadGenerationRef.current++;
+    };
+  }, [sourceMode, stepA, stepB]);
 
   const activeLayoutRef = useRef<LayoutResult | null>(null);
   const flightCounterRef = useRef(1);
@@ -240,9 +316,29 @@ export const App: React.FC = () => {
     activeLayoutRef.current = res;
   }, []);
 
+  const handleSelectSource = useCallback(
+    (nextSource: 'synthetic' | 'recorded') => {
+      if (nextSource === sourceMode) return;
+      setSourceMode(nextSource);
+      if (nextSource === 'recorded') {
+        setExperimentId('training-sequence');
+        const steps = recordedMetadataRef.current?.parameter_steps;
+        setStepA(steps ? nearestRecordedStep(400, steps) : 400);
+        setStepB(steps ? nearestRecordedStep(1600, steps) : 1600);
+        setStatus({ message: 'loading recorded training checkpoints…', kind: 'info' });
+      } else {
+        const nextPair = getTemporalExperimentPair(experimentId, stepA, stepB);
+        setSelectedTileIndex(nextPair.summary.dominantElementIndex);
+        setStatus({ message: 'synthetic source selected', kind: 'ok' });
+      }
+    },
+    [experimentId, sourceMode, stepA, stepB]
+  );
+
   const handleSelectExperiment = useCallback(
     (id: ExperimentId) => {
       const spec = getExperimentSpec(id);
+      setSourceMode('synthetic');
       setExperimentId(id);
       const nextA = id === 'training-sequence' ? stepA : spec.defaultStepA;
       const nextB = id === 'training-sequence' ? stepB : spec.defaultStepB;
@@ -261,27 +357,37 @@ export const App: React.FC = () => {
     setExperimentId('training-sequence');
     setStepA(nextA);
     setStepB(nextB);
+    if (sourceMode === 'recorded') {
+      setStatus({ message: `loading recorded checkpoints → step ${nextA} → step ${nextB}…`, kind: 'info' });
+      return;
+    }
     const nextPair = getTemporalExperimentPair('training-sequence', nextA, nextB);
     setSelectedTileIndex(nextPair.summary.dominantElementIndex);
     setStatus({
       message: `checkpoint pair → step ${nextA} → step ${nextB} (max|Δ|=${nextPair.summary.globalMaxAbsDelta.toFixed(4)})`,
       kind: 'ok',
     });
-  }, []);
+  }, [sourceMode]);
 
   const handleAdvanceSequenceWindow = useCallback(() => {
     const span = Math.max(100, Math.abs(stepB - stepA));
     const stride = Math.min(400, Math.max(100, Math.round(span / 2 / 10) * 10));
     let nextA = stepA + stride;
     let nextB = stepB + stride;
-    if (nextB > ARITHMETIC_MODEL_CONFIG.maxStep) {
+    const availableSteps = sourceMode === 'recorded' ? recordedMetadata?.parameter_steps : undefined;
+    const lastStep = availableSteps?.[availableSteps.length - 1] ?? ARITHMETIC_MODEL_CONFIG.maxStep;
+    if (nextB > lastStep) {
       nextA = 0;
       nextB = Math.min(ARITHMETIC_MODEL_CONFIG.maxStep, span);
+    }
+    if (availableSteps?.length) {
+      nextA = nearestRecordedStep(nextA, availableSteps);
+      nextB = nearestRecordedStep(nextB, availableSteps);
     }
     handleChangeSteps(nextA, nextB);
     setAlphaImmediate(0, 1);
     setPlaybackMode('forward');
-  }, [handleChangeSteps, setAlphaImmediate, stepA, stepB]);
+  }, [handleChangeSteps, recordedMetadata, setAlphaImmediate, sourceMode, stepA, stepB]);
 
   const switchLayout = useCallback(
     (nextLayout: LayoutMode) => {
@@ -626,6 +732,8 @@ export const App: React.FC = () => {
   return (
     <div className="workbench">
       <TopBar
+        sourceMode={sourceMode}
+        recordedLoading={recordedLoading}
         metadata={provider.metadata}
         summary={pair.summary}
         experimentId={experimentId}
@@ -642,6 +750,7 @@ export const App: React.FC = () => {
         showDeltaVectors={showDeltaVectors}
         drawersOpen={drawersOpen}
         expandedLayer={expandedLayer}
+        onSelectSource={handleSelectSource}
         onSelectExperiment={handleSelectExperiment}
         onSelectTab={setActiveTab}
         onSelectLayout={switchLayout}
@@ -664,6 +773,7 @@ export const App: React.FC = () => {
       <main className="viewport-stage">
         <AtlasScene
           pair={pair}
+          layoutSourceKey={sourceMode === 'recorded' ? 'recorded' : `synthetic:${experimentId}`}
           layout={layout}
           shadeMode={shadeMode}
           deformMode={deformMode}
@@ -689,6 +799,9 @@ export const App: React.FC = () => {
         {/* Floating Temporal Transport & Scrubber Dock */}
         {activeTab === 'model' && (
           <TemporalDock
+            sourceMode={sourceMode}
+            availableSteps={recordedMetadata?.parameter_steps ?? []}
+            lossSeries={sourceMode === 'recorded' ? recordedMetadata?.training_loss : undefined}
             experimentId={experimentId}
             summary={pair.summary}
             alpha={alpha}

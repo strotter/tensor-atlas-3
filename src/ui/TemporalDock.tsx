@@ -1,14 +1,18 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ARITHMETIC_MODEL_CONFIG,
   syntheticLossAtStep,
   TRAINING_PHASE_PRESETS,
   type ExperimentId,
+  type RecordedTrainingLoss,
   type TemporalSummary,
 } from '../data';
 import type { PlaybackMode } from './commands';
 
 export interface TemporalDockProps {
+  sourceMode: 'synthetic' | 'recorded';
+  availableSteps: readonly number[];
+  lossSeries?: RecordedTrainingLoss;
   experimentId: ExperimentId;
   summary: TemporalSummary;
   alpha: number;
@@ -27,6 +31,9 @@ export interface TemporalDockProps {
 }
 
 export const TemporalDock: React.FC<TemporalDockProps> = ({
+  sourceMode,
+  availableSteps,
+  lossSeries,
   experimentId,
   summary,
   alpha,
@@ -43,29 +50,71 @@ export const TemporalDock: React.FC<TemporalDockProps> = ({
   onChangeSteps,
   onAdvanceSequenceWindow,
 }) => {
+  const [stepADraft, setStepADraft] = useState(String(stepA));
+  const [stepBDraft, setStepBDraft] = useState(String(stepB));
+  useEffect(() => {
+    setStepADraft(String(stepA));
+    setStepBDraft(String(stepB));
+  }, [stepA, stepB]);
+
   const isTrajectory = experimentId === 'training-sequence';
   const atA = alpha <= 0.005;
   const atB = alpha >= 0.995;
 
-  // Mini SVG sparkline for the 301-step synthetic loss curve (0..3000)
+  const isRecorded = sourceMode === 'recorded';
+
+  // Draw the adapter's full recorded loss series when available; otherwise retain the demo curve.
   const sparklinePath = useMemo(() => {
     const pts: string[] = [];
     const w = 132;
     const h = 22;
-    const samples = 44;
-    for (let i = 0; i <= samples; i++) {
-      const s = (i / samples) * ARITHMETIC_MODEL_CONFIG.maxStep;
-      const loss = syntheticLossAtStep(s);
-      const x = (i / samples) * w;
-      const y = h - 2 - (Math.min(3.4, loss) / 3.4) * (h - 4);
-      pts.push(`${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`);
+    if (isRecorded && lossSeries && lossSeries.values.length > 0) {
+      const min = Math.min(...lossSeries.values);
+      const max = Math.max(...lossSeries.values);
+      const span = Math.max(1e-9, max - min);
+      const maxStep = Math.max(1, lossSeries.steps[lossSeries.steps.length - 1]);
+      for (let i = 0; i < lossSeries.values.length; i++) {
+        const x = (lossSeries.steps[i] / maxStep) * w;
+        const y = h - 2 - ((lossSeries.values[i] - min) / span) * (h - 4);
+        pts.push(`${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`);
+      }
+    } else if (!isRecorded) {
+      const samples = 44;
+      for (let i = 0; i <= samples; i++) {
+        const s = (i / samples) * ARITHMETIC_MODEL_CONFIG.maxStep;
+        const loss = syntheticLossAtStep(s);
+        const x = (i / samples) * w;
+        const y = h - 2 - (Math.min(3.4, loss) / 3.4) * (h - 4);
+        pts.push(`${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`);
+      }
     }
     return pts.join(' ');
-  }, []);
+  }, [isRecorded, lossSeries]);
 
-  const markerAX = (stepA / ARITHMETIC_MODEL_CONFIG.maxStep) * 132;
-  const markerBX = (stepB / ARITHMETIC_MODEL_CONFIG.maxStep) * 132;
+  const maxStep = isRecorded && lossSeries?.steps.length
+    ? lossSeries.steps[lossSeries.steps.length - 1]
+    : ARITHMETIC_MODEL_CONFIG.maxStep;
+  const markerAX = (stepA / maxStep) * 132;
+  const markerBX = (stepB / maxStep) * 132;
   const markerCurX = markerAX + (markerBX - markerAX) * alpha;
+  const lossAt = (step: number): number | undefined => {
+    if (!isRecorded || !lossSeries || step === 0) return undefined;
+    const index = lossSeries.steps.indexOf(step);
+    return index >= 0 ? lossSeries.values[index] : undefined;
+  };
+  const lossA = lossAt(stepA);
+  const lossB = lossAt(stepB);
+  const stepIncrement = availableSteps.length > 1
+    ? Math.min(...availableSteps.slice(1).map((step, index) => step - availableSteps[index]))
+    : 1;
+  const selectStep = (value: number): number => {
+    if (sourceMode !== 'recorded' || availableSteps.length === 0) {
+      return Math.max(0, Math.min(ARITHMETIC_MODEL_CONFIG.maxStep, Math.round(value / 10) * 10));
+    }
+    return availableSteps.reduce((nearest, candidate) =>
+      Math.abs(candidate - value) < Math.abs(nearest - value) ? candidate : nearest
+    , availableSteps[0]);
+  };
 
   const stateBadgeText = atA
     ? 'ENDPOINT A'
@@ -81,7 +130,7 @@ export const TemporalDock: React.FC<TemporalDockProps> = ({
       {isTrajectory && (
         <div className="temporal-row temporal-row--trajectory">
           <div className="traj-presets">
-            <span className="strip-label">301 ckpts:</span>
+            <span className="strip-label">{isRecorded ? `${availableSteps.length} ckpts:` : '301 ckpts:'}</span>
             {TRAINING_PHASE_PRESETS.map((preset) => {
               const active = stepA === preset.stepA && stepB === preset.stepB;
               return (
@@ -107,46 +156,61 @@ export const TemporalDock: React.FC<TemporalDockProps> = ({
           </div>
 
           <div className="traj-selectors">
-            <label className="step-input-wrap" title="Checkpoint A step (0..3000, stride 10)">
+            <label className="step-input-wrap" title={`Checkpoint A step (${isRecorded ? 'available recorded checkpoint' : '0..3000, stride 10'})`}>
               <span className="step-tag step-tag--a">A</span>
               <input
                 type="number"
                 className="step-num-input"
-                min={0}
-                max={3000}
-                step={10}
-                value={stepA}
+                min={isRecorded ? availableSteps[0] : 0}
+                max={isRecorded ? availableSteps[availableSteps.length - 1] : 3000}
+                step={isRecorded ? stepIncrement : 10}
+                list={isRecorded ? 'recorded-checkpoint-steps' : undefined}
+                value={stepADraft}
                 onChange={(e) => {
-                  const v = Math.max(0, Math.min(3000, Math.round(Number(e.target.value) / 10) * 10));
-                  if (Number.isFinite(v)) onChangeSteps(v, stepB);
+                  setStepADraft(e.target.value);
+                }}
+                onBlur={() => {
+                  const value = Number(stepADraft);
+                  if (Number.isFinite(value)) onChangeSteps(selectStep(value), stepB);
                 }}
               />
             </label>
             <span className="step-arrow">→</span>
-            <label className="step-input-wrap" title="Checkpoint B step (0..3000, stride 10)">
+            <label className="step-input-wrap" title={`Checkpoint B step (${isRecorded ? 'available recorded checkpoint' : '0..3000, stride 10'})`}>
               <span className="step-tag step-tag--b">B</span>
               <input
                 type="number"
                 className="step-num-input"
-                min={0}
-                max={3000}
-                step={10}
-                value={stepB}
+                min={isRecorded ? availableSteps[0] : 0}
+                max={isRecorded ? availableSteps[availableSteps.length - 1] : 3000}
+                step={isRecorded ? stepIncrement : 10}
+                list={isRecorded ? 'recorded-checkpoint-steps' : undefined}
+                value={stepBDraft}
                 onChange={(e) => {
-                  const v = Math.max(0, Math.min(3000, Math.round(Number(e.target.value) / 10) * 10));
-                  if (Number.isFinite(v)) onChangeSteps(stepA, v);
+                  setStepBDraft(e.target.value);
+                }}
+                onBlur={() => {
+                  const value = Number(stepBDraft);
+                  if (Number.isFinite(value)) onChangeSteps(stepA, selectStep(value));
                 }}
               />
             </label>
+
+            {isRecorded && (
+              <datalist id="recorded-checkpoint-steps">
+                {availableSteps.map((step) => <option key={step} value={step} />)}
+              </datalist>
+            )}
 
             <svg
               className="loss-sparkline"
               width="132"
               height="22"
               viewBox="0 0 132 22"
-              aria-label="Synthetic training loss trajectory"
+              aria-label={`${isRecorded ? 'Recorded' : 'Synthetic'} training loss trajectory`}
             >
-              <path d={sparklinePath} fill="none" stroke="#3b5a78" strokeWidth="1.25" />
+              <title>{isRecorded ? 'Recorded training loss from the artifact adapter' : 'Synthetic training loss demo'}</title>
+              <path d={sparklinePath} fill="none" stroke={isRecorded ? '#4b806e' : '#3b5a78'} strokeWidth="1.25" />
               <rect
                 x={Math.min(markerAX, markerBX)}
                 y={1}
@@ -158,6 +222,11 @@ export const TemporalDock: React.FC<TemporalDockProps> = ({
               <line x1={markerBX} y1={1} x2={markerBX} y2={21} stroke="#f5b342" strokeWidth="1.3" />
               <circle cx={markerCurX} cy={11} r={2.5} fill="#ff4cd2" />
             </svg>
+            {isRecorded && (
+              <span className="loss-readout" title="Recorded optimizer training loss at the selected endpoint updates">
+                Lₐ {lossA === undefined ? '—' : lossA.toFixed(3)} · Lᵦ {lossB === undefined ? '—' : lossB.toFixed(3)}
+              </span>
+            )}
           </div>
         </div>
       )}

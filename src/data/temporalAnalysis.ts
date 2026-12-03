@@ -39,6 +39,41 @@ export function analyzeTemporalPair(
     throw new Error(`Checkpoint mismatch: A has ${count} tiles, B has ${tilesB.length}`);
   }
 
+  const tensorsA = providerA.getTensors();
+  const tensorsB = providerB.getTensors();
+  if (tensorsA.length !== tensorsB.length) {
+    throw new Error(`Checkpoint catalog mismatch: A has ${tensorsA.length} tensors, B has ${tensorsB.length}`);
+  }
+  for (let index = 0; index < tensorsA.length; index++) {
+    const a = tensorsA[index];
+    const b = tensorsB[index];
+    if (
+      a.id !== b.id ||
+      a.shape[0] !== b.shape[0] ||
+      a.shape[1] !== b.shape[1] ||
+      a.tileGrid[0] !== b.tileGrid[0] ||
+      a.tileGrid[1] !== b.tileGrid[1]
+    ) {
+      throw new Error(
+        `Checkpoint catalog mismatch at tensor ${index}: A has ${a.id} [${a.shape.join('×')}], B has ${b.id} [${b.shape.join('×')}]`
+      );
+    }
+  }
+  for (let index = 0; index < count; index++) {
+    const a = tilesA[index];
+    const b = tilesB[index];
+    if (
+      a.globalIndex !== b.globalIndex ||
+      a.tensorId !== b.tensorId ||
+      a.tileRow !== b.tileRow ||
+      a.tileCol !== b.tileCol
+    ) {
+      throw new Error(
+        `Checkpoint tile order mismatch at global index ${index}: A has ${a.tensorId}[${a.tileRow},${a.tileCol}], B has ${b.tensorId}[${b.tileRow},${b.tileCol}]`
+      );
+    }
+  }
+
   const valA = new Float32Array(count);
   const valB = new Float32Array(count);
   const delta = new Float32Array(count);
@@ -124,7 +159,7 @@ export function analyzeTemporalPair(
   }
 
   // Pass 2: 2D spatial neighborhood coherence of Δ & per-tensor temporal statistics
-  const tensors = providerA.getTensors();
+  const tensors = tensorsA;
   const tensorStatsList: TemporalTensorStats[] = [];
   const tensorStatsMap = new Map<string, TemporalTensorStats>();
   const tensorStartIndex = new Map<string, number>();

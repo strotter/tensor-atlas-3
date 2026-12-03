@@ -25,6 +25,7 @@ export interface CameraFlightRequest {
 
 export interface AtlasSceneProps {
   pair: TemporalCheckpointPair;
+  layoutSourceKey: string;
   layout: LayoutMode;
   shadeMode: ShadeMode;
   deformMode: DeformMode;
@@ -150,6 +151,7 @@ const CameraRig: React.FC<CameraRigProps> = ({ flight, initialPreset, onTelemetr
 
 export const AtlasScene: React.FC<AtlasSceneProps> = ({
   pair,
+  layoutSourceKey,
   layout,
   shadeMode,
   deformMode,
@@ -204,6 +206,7 @@ export const AtlasScene: React.FC<AtlasSceneProps> = ({
 
         <AtlasMesh
           pair={pair}
+          layoutSourceKey={layoutSourceKey}
           layout={layout}
           shadeMode={shadeMode}
           deformMode={deformMode}

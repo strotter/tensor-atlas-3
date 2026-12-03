@@ -17,6 +17,7 @@ export type DeltaGainMode = 'auto' | '1x' | '3x';
 
 export interface AtlasMeshProps {
   pair: TemporalCheckpointPair;
+  layoutSourceKey: string;
   layout: LayoutMode;
   shadeMode: ShadeMode;
   deformMode: DeformMode;
@@ -167,6 +168,7 @@ function buildDeltaVectorGeometry(
 
 export const AtlasMesh: React.FC<AtlasMeshProps> = ({
   pair,
+  layoutSourceKey,
   layout,
   shadeMode,
   deformMode,
@@ -207,7 +209,7 @@ export const AtlasMesh: React.FC<AtlasMeshProps> = ({
   ): LayoutResult => {
     const key =
       mode === 'scatter'
-        ? `scatter:${activePair.summary.experimentId}:${activePair.summary.stepA}:${activePair.summary.stepB}`
+        ? `scatter:${layoutSourceKey}:${activePair.summary.experimentId}:${activePair.summary.stepA}:${activePair.summary.stepB}`
         : mode === 'spine'
           ? `${mode}:${expLayer ?? 'none'}`
           : mode;
@@ -395,7 +397,7 @@ export const AtlasMesh: React.FC<AtlasMeshProps> = ({
   const isFirstRenderRef = useRef(true);
   const scatterKey =
     layout === 'scatter'
-      ? `${pair.summary.experimentId}:${pair.summary.stepA}:${pair.summary.stepB}`
+      ? `${layoutSourceKey}:${pair.summary.experimentId}:${pair.summary.stepA}:${pair.summary.stepB}`
       : 'fixed';
 
   useEffect(() => {
