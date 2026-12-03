@@ -1,36 +1,49 @@
 import React, { useMemo } from 'react';
-import type { TileSummary } from '../data';
-import { ATLAS_GLSL_SOURCE, type ShadeMode } from '../scene';
+import type { TemporalElementView, TemporalSummary } from '../data';
+import { ATLAS_GLSL_SOURCE, type DeformMode, type ShadeMode } from '../scene';
 import type { BufferTab } from './commands';
 
 export interface BufferOverlaysProps {
   activeTab: BufferTab;
   shadeMode: ShadeMode;
+  deformMode: DeformMode;
+  alpha: number;
+  direction: 1 | -1;
   contours: number;
   morphProgress: number;
   selectedTileIndex: number;
   focusedLayer: number | null;
-  topOutliers: readonly TileSummary[];
+  summary: TemporalSummary;
+  topChanges: readonly TemporalElementView[];
   showHelp: boolean;
   onCloseOverlay: () => void;
   onCloseHelp: () => void;
   onSelectShade: (mode: ShadeMode) => void;
-  onJumpToOutlierTile: (tile: TileSummary) => void;
+  onJumpToElement: (elem: TemporalElementView) => void;
+}
+
+function fmtS(v: number): string {
+  const s = v >= 0 ? '+' : '-';
+  return `${s}${Math.abs(v).toFixed(4)}`;
 }
 
 export const BufferOverlays: React.FC<BufferOverlaysProps> = ({
   activeTab,
   shadeMode,
+  deformMode,
+  alpha,
+  direction,
   contours,
   morphProgress,
   selectedTileIndex,
   focusedLayer,
-  topOutliers,
+  summary,
+  topChanges,
   showHelp,
   onCloseOverlay,
   onCloseHelp,
   onSelectShade,
-  onJumpToOutlierTile,
+  onJumpToElement,
 }) => {
   const glslLines = useMemo(() => ATLAS_GLSL_SOURCE.split('\n'), []);
 
@@ -42,11 +55,21 @@ export const BufferOverlays: React.FC<BufferOverlaysProps> = ({
             <div className="overlay-title-group">
               <span className="pane-cmd">2:atlas.glsl</span>
               <span className="overlay-meta">
-                uniforms: uShadeMode={shadeMode} · uContours={contours} · uMorph={morphProgress.toFixed(2)} · uSelectedId={selectedTileIndex} · uFocusedLayer={focusedLayer ?? 'none'}
+                uShadeMode={shadeMode} · uDeformMode={deformMode} · uAlpha={alpha.toFixed(2)} ·
+                uDir={direction > 0 ? '+1' : '-1'} · uContours={contours} · uMorph=
+                {morphProgress.toFixed(2)} · uFocused={focusedLayer ?? 'all'}
               </span>
             </div>
             <div className="overlay-actions">
-              {(['hypso', 'bf16-lattice', 'outlier-xray', 'sign-polarity'] as ShadeMode[]).map((m) => (
+              {(
+                [
+                  'delta-flow',
+                  'state-echo',
+                  'sign-crossing',
+                  'coherence-field',
+                  'tensor-energy',
+                ] as ShadeMode[]
+              ).map((m) => (
                 <button
                   key={m}
                   type="button"
@@ -86,9 +109,10 @@ export const BufferOverlays: React.FC<BufferOverlaysProps> = ({
         <div className="buffer-overlay">
           <div className="overlay-header">
             <div className="overlay-title-group">
-              <span className="pane-cmd">3:outliers.log</span>
+              <span className="pane-cmd">3:deltas.log</span>
               <span className="overlay-meta">
-                top {topOutliers.length} anomalous tiles &amp; LayerNorm spikes sorted by severity
+                {summary.experimentName} ({summary.labelA} → {summary.labelB}) · top{' '}
+                {topChanges.length} elements sorted by |B − A|
               </span>
             </div>
             <div className="overlay-actions">
@@ -103,41 +127,47 @@ export const BufferOverlays: React.FC<BufferOverlaysProps> = ({
               <thead>
                 <tr>
                   <th>#</th>
-                  <th>tensor slice</th>
-                  <th>group</th>
-                  <th>max|w|</th>
-                  <th>signedPeak</th>
-                  <th>rmsRatio</th>
-                  <th>kurtosis</th>
-                  <th>outliers</th>
+                  <th>parameter coordinate</th>
+                  <th>State A</th>
+                  <th>State B</th>
+                  <th>Δ = B − A</th>
+                  <th>|Δ|</th>
+                  <th>polarity</th>
+                  <th>coherence</th>
                   <th>action</th>
                 </tr>
               </thead>
               <tbody>
-                {topOutliers.map((t, i) => (
-                  <tr key={t.globalIndex} className={t.globalIndex === selectedTileIndex ? 'log-row--active' : ''}>
+                {topChanges.map((el, i) => (
+                  <tr
+                    key={el.globalIndex}
+                    className={el.globalIndex === selectedTileIndex ? 'log-row--active' : ''}
+                  >
                     <td className="log-idx">{String(i + 1).padStart(2, '0')}</td>
                     <td className="log-coord">
-                      {t.shortName}[{t.rowStart}:{t.rowEnd}, {t.colStart}:{t.colEnd}]
+                      {el.tensorId}[{el.row}, {el.col}]
                     </td>
+                    <td>{fmtS(el.valA)}</td>
+                    <td>{fmtS(el.valB)}</td>
+                    <td className={el.delta >= 0 ? 'log-pos' : 'log-neg'}>{fmtS(el.delta)}</td>
+                    <td className="log-hot">{el.absDelta.toFixed(4)}</td>
                     <td>
-                      <span className={`ol-tag ${t.group === 'layernorm' ? 'ol-tag--ln' : 'ol-tag--mlp'}`}>
-                        {t.group}
-                      </span>
+                      {el.signFlip ? (
+                        <span className="ol-tag ol-tag--flip">
+                          FLIP @ α={el.crossingT.toFixed(2)}
+                        </span>
+                      ) : (
+                        <span className="ol-tag">
+                          {Math.abs(el.valB) >= Math.abs(el.valA) ? 'grow' : 'decay'}
+                        </span>
+                      )}
                     </td>
-                    <td className="log-hot">{t.maxAbs.toFixed(t.maxAbs >= 10 ? 2 : 4)}</td>
-                    <td className={t.signedPeak >= 0 ? 'log-pos' : 'log-neg'}>
-                      {t.signedPeak >= 0 ? '+' : ''}
-                      {t.signedPeak.toFixed(t.maxAbs >= 10 ? 2 : 4)}
-                    </td>
-                    <td>{t.rmsRatio.toFixed(2)}x</td>
-                    <td>{t.kurtosis.toFixed(1)}</td>
-                    <td className="log-hot">{t.outlierCount}</td>
+                    <td>{el.coherence.toFixed(2)}</td>
                     <td>
                       <button
                         type="button"
                         className="mini-btn mini-btn--accent"
-                        onClick={() => onJumpToOutlierTile(t)}
+                        onClick={() => onJumpToElement(el)}
                       >
                         fly →
                       </button>
@@ -154,7 +184,7 @@ export const BufferOverlays: React.FC<BufferOverlaysProps> = ({
         <div className="help-modal" onClick={onCloseHelp}>
           <div className="help-card" onClick={(e) => e.stopPropagation()}>
             <div className="overlay-header">
-              <span className="pane-cmd">:help weight-atlas</span>
+              <span className="pane-cmd">:help tensor-atlas (temporal prototype)</span>
               <button type="button" className="mini-btn" onClick={onCloseHelp}>
                 [Esc]
               </button>
@@ -163,23 +193,50 @@ export const BufferOverlays: React.FC<BufferOverlaysProps> = ({
               <div>
                 <div className="help-section">Vi Command Bar (press `:` anywhere)</div>
                 <ul>
-                  <li><code>:layout wall | spine | curtain | torus | scatter</code> — morph 3D topology</li>
-                  <li><code>:shade hypso | bf16-lattice | outlier-xray | sign-polarity</code> — switch GLSL shader</li>
-                  <li><code>:contours 10</code> — set topographic contour density (0–60)</li>
-                  <li><code>:zoom layer 27</code> — fly to layer (expands orbiting sub-shells in spine mode)</li>
-                  <li><code>:select L27.gate</code> — jump to tensor &amp; sync :hexdump</li>
-                  <li><code>:buf 1 | 2 | 3</code> — switch model / atlas.glsl / outliers.log</li>
-                  <li><code>:reset</code> — reset camera &amp; collapse expanded layer</li>
+                  <li>
+                    <code>:exp uniform | localized | sign | sparse | distributed | coherent | identical | trajectory</code>
+                  </li>
+                  <li>
+                    <code>:shade delta-flow | state-echo | sign-crossing | coherence-field | tensor-energy</code>
+                  </li>
+                  <li>
+                    <code>:deform relief | bipolar-delta | state-height</code> — change 3D extrusion
+                  </li>
+                  <li>
+                    <code>:alpha 0.5</code> / <code>:play forward | reverse | pingpong | stop</code>
+                  </li>
+                  <li>
+                    <code>:step 400 1600</code> — choose any pair from 301 checkpoints (0..3000)
+                  </li>
+                  <li>
+                    <code>:layout wall | spine | curtain | torus | scatter</code> — morph 3D topology
+                  </li>
+                  <li>
+                    <code>:zoom layer 0 | 1 | embed | output</code> · <code>:select B1.mlp0.w</code>
+                  </li>
                 </ul>
               </div>
               <div>
-                <div className="help-section">Direct Shortcuts</div>
+                <div className="help-section">Direct Keyboard Shortcuts</div>
                 <ul>
-                  <li><code>1..5</code> — instant layout morph (wall, spine, curtain, torus, scatter)</li>
-                  <li><code>h / b / x / p</code> — hypso / bf16-lattice / outlier-xray / sign-polarity</li>
-                  <li><code>Click 3D tile</code> — inspect exact bf16 slice in :hexdump</li>
-                  <li><code>Click layer row</code> — GSAP fly camera to layer &amp; outlier hotspot</li>
-                  <li><code>r</code> — reset view</li>
+                  <li>
+                    <code>Space</code> / <code>Shift+Space</code> — play forward (A→B) / reverse (B→A)
+                  </li>
+                  <li>
+                    <code>a</code> / <code>b</code> — snap directly to State A (α=0) or State B (α=1)
+                  </li>
+                  <li>
+                    <code>[</code> / <code>]</code> — step α backward / forward by 0.05
+                  </li>
+                  <li>
+                    <code>1..5</code> — instant layout morph (wall, spine, curtain, torus, scatter)
+                  </li>
+                  <li>
+                    <code>d / e / s / c / t</code> — delta-flow / state-echo / sign-crossing / coherence / tensor-energy
+                  </li>
+                  <li>
+                    <code>v</code> — toggle 3D A→B delta displacement stems · <code>r</code> — reset view
+                  </li>
                 </ul>
               </div>
             </div>

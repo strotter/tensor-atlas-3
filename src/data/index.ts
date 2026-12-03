@@ -2,15 +2,48 @@ export * from './types';
 export * from './bf16';
 export * from './prng';
 export { SyntheticCheckpointProvider } from './syntheticProvider';
+export {
+  ARITHMETIC_MODEL_CONFIG,
+  MaterializedCheckpointProvider,
+  TWO_BLOCK_CATALOG,
+} from './materializedProvider';
+export { analyzeTemporalPair } from './temporalAnalysis';
+export {
+  buildSyntheticExperimentPair,
+  getExperimentSpec,
+  SYNTHETIC_EXPERIMENTS,
+  syntheticLossAtStep,
+  TRAINING_PHASE_PRESETS,
+  type TrainingPhasePreset,
+} from './syntheticExperiments';
 
-import { SyntheticCheckpointProvider } from './syntheticProvider';
-import type { TensorCheckpointProvider } from './types';
+import { buildSyntheticExperimentPair } from './syntheticExperiments';
+import type { ExperimentId, TemporalCheckpointPair, TensorCheckpointProvider } from './types';
 
-let defaultProvider: TensorCheckpointProvider | null = null;
+const pairCache = new Map<string, TemporalCheckpointPair>();
+
+export function getTemporalExperimentPair(
+  experimentId: ExperimentId,
+  stepA?: number,
+  stepB?: number
+): TemporalCheckpointPair {
+  const key =
+    experimentId === 'training-sequence'
+      ? `${experimentId}:${stepA ?? 'd'}:${stepB ?? 'd'}`
+      : experimentId;
+  let cached = pairCache.get(key);
+  if (!cached) {
+    cached = buildSyntheticExperimentPair(experimentId, { stepA, stepB });
+    // Keep cache bounded so scrubbing arbitrary pairs across 301 steps never leaks memory
+    if (pairCache.size > 24) {
+      const oldest = pairCache.keys().next().value;
+      if (oldest) pairCache.delete(oldest);
+    }
+    pairCache.set(key, cached);
+  }
+  return cached;
+}
 
 export function getDefaultCheckpointProvider(): TensorCheckpointProvider {
-  if (!defaultProvider) {
-    defaultProvider = new SyntheticCheckpointProvider({ tileSize: 128 });
-  }
-  return defaultProvider;
+  return getTemporalExperimentPair('training-sequence').providerB;
 }

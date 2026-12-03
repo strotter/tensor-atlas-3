@@ -1,6 +1,13 @@
-export { TopBar } from './TopBar';
-export { HexDumpPane } from './HexDumpPane';
-export { OutliersHealthPane } from './OutliersHealthPane';
-export { BufferOverlays } from './BufferOverlays';
-export { CommandLine } from './CommandLine';
-export { parseCommand, type BufferTab } from './commands';
+export { TopBar, type TopBarProps } from './TopBar';
+export { TemporalDock, type TemporalDockProps } from './TemporalDock';
+export { HexDumpPane, type HexDumpPaneProps } from './HexDumpPane';
+export { OutliersHealthPane, type OutliersHealthPaneProps } from './OutliersHealthPane';
+export { CommandLine, type CommandLineProps } from './CommandLine';
+export { BufferOverlays, type BufferOverlaysProps } from './BufferOverlays';
+export {
+  COMMAND_SUGGESTIONS,
+  parseCommand,
+  type BufferTab,
+  type ParsedCommand,
+  type PlaybackMode,
+} from './commands';

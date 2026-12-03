@@ -1,14 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  getDefaultCheckpointProvider,
-  type LayerOutlierSummary,
-  type TileSummary,
+  ARITHMETIC_MODEL_CONFIG,
+  getExperimentSpec,
+  getTemporalExperimentPair,
+  type ExperimentId,
+  type TemporalElementView,
+  type TemporalTensorStats,
 } from './data';
 import {
   AtlasScene,
   computeLayout,
+  SHADE_MODE_META,
   type CameraFlightRequest,
   type CameraTelemetry,
+  type DeformMode,
+  type DeltaGainMode,
   type LayoutMode,
   type LayoutResult,
   type ShadeMode,
@@ -19,11 +25,15 @@ import {
   HexDumpPane,
   OutliersHealthPane,
   parseCommand,
+  TemporalDock,
   TopBar,
   type BufferTab,
+  type PlaybackMode,
 } from './ui';
 
 const CONTOUR_PRESETS = [10, 20, 5, 0];
+const GAIN_PRESETS: DeltaGainMode[] = ['auto', '1x', '3x'];
+const SPEED_PRESETS = [0.5, 1, 2];
 
 function computeCameraForLayer(
   mode: LayoutMode,
@@ -34,26 +44,25 @@ function computeCameraForLayer(
   switch (mode) {
     case 'wall':
       return {
-        position: [cx + 5.5, cy + 9.5, cz + 11.5],
-        target: [cx, cy + 0.4, cz],
+        position: [cx + 4.5, cy + 16.5, cz + 18.5],
+        target: [cx, cy + 0.3, cz],
       };
     case 'spine':
       return isExpandedSpine
         ? {
-            position: [13.5, cy + 5.8, 16.5],
+            position: [22.0, cy + 12.0, 26.0],
             target: [0, cy, 0],
           }
         : {
-            position: [7.5, cy + 2.2, 9.5],
+            position: [15.0, cy + 7.5, 19.0],
             target: [0, cy, 0],
           };
     case 'curtain': {
-      // Position camera inward looking toward the curved curtain segment
       const len = Math.max(1, Math.hypot(cx, cz));
       const nx = cx / len;
       const nz = cz / len;
       return {
-        position: [cx - nx * 13.5, cy + 2.8, cz - nz * 13.5],
+        position: [cx - nx * 16.0, cy + 3.2, cz - nz * 16.0],
         target: [cx, cy, cz],
       };
     }
@@ -62,65 +71,71 @@ function computeCameraForLayer(
       const nx = cx / len;
       const nz = cz / len;
       return {
-        position: [cx + nx * 16.0, cy + 7.5, cz + nz * 16.0],
+        position: [cx + nx * 16.0, cy + 8.0, cz + nz * 16.0],
         target: [cx, cy, cz],
       };
     }
     case 'scatter':
       return {
-        position: [cx + 12.0, cy + 6.5, cz + 14.0],
+        position: [cx + 16.0, cy + 9.0, cz + 18.0],
         target: [cx, cy, cz],
       };
   }
 }
 
-function findInitialSignatureTile(tiles: readonly TileSummary[]): number {
-  // Prefer the signature L27.gate[2176:2304, 256:384] hotspot tile
-  const exact = tiles.find(
-    (t) =>
-      t.layerIndex === 27 &&
-      t.component === 'gate_proj' &&
-      t.rowStart <= 2208 &&
-      2208 < t.rowEnd &&
-      t.colStart <= 292 &&
-      292 < t.colEnd
-  );
-  if (exact) return exact.globalIndex;
-  const fallback = tiles.find((t) => t.layerIndex === 27 && t.isOutlier);
-  return fallback?.globalIndex ?? 0;
-}
-
 export const App: React.FC = () => {
-  const provider = useMemo(() => getDefaultCheckpointProvider(), []);
+  const [experimentId, setExperimentId] = useState<ExperimentId>('training-sequence');
+  const [stepA, setStepA] = useState<number>(400);
+  const [stepB, setStepB] = useState<number>(1600);
+
+  const pair = useMemo(
+    () => getTemporalExperimentPair(experimentId, stepA, stepB),
+    [experimentId, stepA, stepB]
+  );
+
+  const provider = pair.providerA;
   const allTiles = useMemo(() => provider.getAllTiles(), [provider]);
-  const layerSummaries = useMemo(() => provider.getLayerOutlierSummaries(), [provider]);
-  const healthReport = useMemo(() => provider.runHealthCheck(), [provider]);
-  const topOutliers = useMemo(() => provider.getTopOutlierTiles(64), [provider]);
+  const tensorStats = useMemo(() => pair.getAllTensorStats(), [pair]);
+  const healthReport = useMemo(() => pair.runTemporalHealthCheck(), [pair]);
+  const topChanges = useMemo(() => pair.getTopChangedElements(64), [pair]);
 
   const [activeTab, setActiveTab] = useState<BufferTab>('model');
   const [layout, setLayout] = useState<LayoutMode>('wall');
-  const [shadeMode, setShadeMode] = useState<ShadeMode>('hypso');
+  const [shadeMode, setShadeMode] = useState<ShadeMode>('delta-flow');
+  const [deformMode, setDeformMode] = useState<DeformMode>('relief');
+  const [gainMode, setGainMode] = useState<DeltaGainMode>('auto');
   const [contours, setContours] = useState<number>(10);
-  const [selectedTileIndex, setSelectedTileIndex] = useState<number>(() =>
-    findInitialSignatureTile(allTiles)
+
+  // Temporal scrub state (alphaRef feeds 60fps shader uniform directly without React stalls)
+  const [alpha, setAlpha] = useState<number>(0.75);
+  const alphaRef = useRef<number>(0.75);
+  const [direction, setDirection] = useState<1 | -1>(1);
+  const directionRef = useRef<1 | -1>(1);
+  const [playbackMode, setPlaybackMode] = useState<PlaybackMode>('paused');
+  const [speed, setSpeed] = useState<number>(1);
+
+  const [selectedTileIndex, setSelectedTileIndex] = useState<number>(
+    () => pair.summary.dominantElementIndex
   );
   const [hoveredTileIndex, setHoveredTileIndex] = useState<number | null>(null);
   const [focusedLayer, setFocusedLayer] = useState<number | null>(null);
   const [expandedLayer, setExpandedLayer] = useState<number | null>(null);
   const [showLandmarkPins, setShowLandmarkPins] = useState<boolean>(true);
+  const [showDeltaVectors, setShowDeltaVectors] = useState<boolean>(false);
   const [drawersOpen, setDrawersOpen] = useState<boolean>(true);
   const [showHelp, setShowHelp] = useState<boolean>(false);
 
   const [morphProgress, setMorphProgress] = useState<number>(1.0);
   const [telemetry, setTelemetry] = useState<CameraTelemetry>({
-    distance: 53.0,
-    yawDeg: 31,
-    pitchDeg: 34,
+    distance: 54.0,
+    yawDeg: 0,
+    pitchDeg: 39,
     fps: 60,
   });
 
   const [status, setStatus] = useState<{ message: string; kind: 'info' | 'ok' | 'error' }>({
-    message: 'Qwen3-0.6B ready · press `:` for commands (e.g. :layout spine, :zoom layer 27)',
+    message:
+      '2L·2H·d32·mlp64 temporal atlas ready · scrub α (A↔B), switch :exp experiments, or press Space to animate',
     kind: 'info',
   });
 
@@ -128,8 +143,93 @@ export const App: React.FC = () => {
   const flightCounterRef = useRef(1);
   const [cameraFlight, setCameraFlight] = useState<CameraFlightRequest | null>(null);
 
+  const setAlphaImmediate = useCallback((next: number, explicitDir?: 1 | -1) => {
+    const clamped = Math.max(0, Math.min(1, next));
+    if (explicitDir) {
+      directionRef.current = explicitDir;
+      setDirection(explicitDir);
+    } else if (Math.abs(clamped - alphaRef.current) > 1e-4) {
+      const inferred: 1 | -1 = clamped >= alphaRef.current ? 1 : -1;
+      directionRef.current = inferred;
+      setDirection(inferred);
+    }
+    alphaRef.current = clamped;
+    setAlpha(clamped);
+  }, []);
+
+  // Bidirectional 60fps playback loop
+  useEffect(() => {
+    if (playbackMode === 'paused') return;
+
+    if (playbackMode === 'forward') {
+      directionRef.current = 1;
+      setDirection(1);
+      if (alphaRef.current >= 0.995) {
+        alphaRef.current = 0;
+        setAlpha(0);
+      }
+    } else if (playbackMode === 'reverse') {
+      directionRef.current = -1;
+      setDirection(-1);
+      if (alphaRef.current <= 0.005) {
+        alphaRef.current = 1;
+        setAlpha(1);
+      }
+    }
+
+    let rafId = 0;
+    let lastTime = performance.now();
+    let lastUiSync = lastTime;
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      const rate = 0.38 * speed; // ~2.6s per full A->B sweep at 1x
+      let next = alphaRef.current + directionRef.current * rate * dt;
+
+      if (playbackMode === 'forward') {
+        if (next >= 1.0) {
+          alphaRef.current = 1.0;
+          setAlpha(1.0);
+          setPlaybackMode('paused');
+          return;
+        }
+      } else if (playbackMode === 'reverse') {
+        if (next <= 0.0) {
+          alphaRef.current = 0.0;
+          setAlpha(0.0);
+          setPlaybackMode('paused');
+          return;
+        }
+      } else if (playbackMode === 'pingpong') {
+        if (next >= 1.0) {
+          next = 1.0 - (next - 1.0);
+          directionRef.current = -1;
+          setDirection(-1);
+        } else if (next <= 0.0) {
+          next = -next;
+          directionRef.current = 1;
+          setDirection(1);
+        }
+      }
+
+      alphaRef.current = Math.max(0, Math.min(1, next));
+
+      // Throttle React state readout sync to ~30Hz while GPU shader runs at full display refresh rate
+      if (now - lastUiSync >= 33) {
+        lastUiSync = now;
+        setAlpha(alphaRef.current);
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [playbackMode, speed]);
+
   const flyCamera = useCallback(
-    (position: [number, number, number], target: [number, number, number], duration = 1.15) => {
+    (position: [number, number, number], target: [number, number, number], duration = 1.05) => {
       flightCounterRef.current += 1;
       setCameraFlight({ id: flightCounterRef.current, position, target, duration });
     },
@@ -140,22 +240,68 @@ export const App: React.FC = () => {
     activeLayoutRef.current = res;
   }, []);
 
+  const handleSelectExperiment = useCallback(
+    (id: ExperimentId) => {
+      const spec = getExperimentSpec(id);
+      setExperimentId(id);
+      const nextA = id === 'training-sequence' ? stepA : spec.defaultStepA;
+      const nextB = id === 'training-sequence' ? stepB : spec.defaultStepB;
+      const nextPair = getTemporalExperimentPair(id, nextA, nextB);
+      setSelectedTileIndex(nextPair.summary.dominantElementIndex);
+      setShadeMode(spec.recommendedShade);
+      setStatus({
+        message: `exp → ${spec.name} · ${spec.expectedSignature}`,
+        kind: 'ok',
+      });
+    },
+    [stepA, stepB]
+  );
+
+  const handleChangeSteps = useCallback((nextA: number, nextB: number) => {
+    setExperimentId('training-sequence');
+    setStepA(nextA);
+    setStepB(nextB);
+    const nextPair = getTemporalExperimentPair('training-sequence', nextA, nextB);
+    setSelectedTileIndex(nextPair.summary.dominantElementIndex);
+    setStatus({
+      message: `checkpoint pair → step ${nextA} → step ${nextB} (max|Δ|=${nextPair.summary.globalMaxAbsDelta.toFixed(4)})`,
+      kind: 'ok',
+    });
+  }, []);
+
+  const handleAdvanceSequenceWindow = useCallback(() => {
+    const span = Math.max(100, Math.abs(stepB - stepA));
+    const stride = Math.min(400, Math.max(100, Math.round(span / 2 / 10) * 10));
+    let nextA = stepA + stride;
+    let nextB = stepB + stride;
+    if (nextB > ARITHMETIC_MODEL_CONFIG.maxStep) {
+      nextA = 0;
+      nextB = Math.min(ARITHMETIC_MODEL_CONFIG.maxStep, span);
+    }
+    handleChangeSteps(nextA, nextB);
+    setAlphaImmediate(0, 1);
+    setPlaybackMode('forward');
+  }, [handleChangeSteps, setAlphaImmediate, stepA, stepB]);
+
   const switchLayout = useCallback(
     (nextLayout: LayoutMode) => {
       setLayout(nextLayout);
       setActiveTab('model');
       setFocusedLayer(null);
-      if (nextLayout !== 'spine') {
-        setExpandedLayer(null);
-      }
-      const nextRes = computeLayout(nextLayout, provider, nextLayout === 'spine' ? expandedLayer : null);
-      flyCamera(nextRes.defaultCamera.position, nextRes.defaultCamera.target, 1.25);
+      if (nextLayout !== 'spine') setExpandedLayer(null);
+      const nextRes = computeLayout(
+        nextLayout,
+        provider,
+        nextLayout === 'spine' ? expandedLayer : null,
+        pair
+      );
+      flyCamera(nextRes.defaultCamera.position, nextRes.defaultCamera.target, 1.15);
       setStatus({
-        message: `layout → ${nextLayout}${nextLayout === 'scatter' ? ' [log(RMS), max|w|, kurtosis]' : ''}`,
+        message: `layout → ${nextLayout}${nextLayout === 'scatter' ? ' [State A, Δ = B−A, Coherence]' : ''}`,
         kind: 'ok',
       });
     },
-    [expandedLayer, flyCamera, provider]
+    [expandedLayer, flyCamera, pair, provider]
   );
 
   const zoomToLayer = useCallback(
@@ -167,90 +313,137 @@ export const App: React.FC = () => {
       setActiveTab('model');
       setFocusedLayer(layerIdx);
 
-      const willExpand = targetLayout === 'spine' && layerIdx >= 0 && layerIdx < 28;
-      if (willExpand) {
-        setExpandedLayer(layerIdx);
-      } else {
-        setExpandedLayer(null);
-      }
+      const numLayers = provider.metadata.numLayers;
+      const willExpand = targetLayout === 'spine' && layerIdx >= 0 && layerIdx < numLayers;
+      setExpandedLayer(willExpand ? layerIdx : null);
 
-      // Compute destination center cleanly (including expanded spine coordinates!)
-      const destRes = computeLayout(targetLayout, provider, willExpand ? layerIdx : null);
+      const destRes = computeLayout(targetLayout, provider, willExpand ? layerIdx : null, pair);
       const center = destRes.layerCenters.get(layerIdx) ?? [0, 0, 0];
       const cam = computeCameraForLayer(targetLayout, center, willExpand);
-      flyCamera(cam.position, cam.target, 1.2);
+      flyCamera(cam.position, cam.target, 1.1);
 
-      // Sync selected tile & :hexdump to this layer's dominant outlier tile
-      const summary = layerSummaries.find((s) => s.layerIndex === layerIdx);
-      if (summary) {
-        setSelectedTileIndex(summary.dominantTileIndex);
+      const layerTensors = tensorStats.filter((t) => t.layerIndex === layerIdx);
+      if (layerTensors.length > 0) {
+        const top = layerTensors.reduce((a, b) => (b.maxAbsDelta > a.maxAbsDelta ? b : a));
+        setSelectedTileIndex(top.dominantElementIndex);
       }
 
       const label =
-        layerIdx === -1 ? 'embed_tokens' : layerIdx === 28 ? 'lm_head' : `L${String(layerIdx).padStart(2, '0')}`;
+        layerIdx === -1 ? 'embeddings' : layerIdx === numLayers ? 'norm + output' : `Block ${layerIdx}`;
       setStatus({
         message: willExpand
-          ? `zoomed ${label} · expanded 9 orbiting sub-shells`
-          : `focused ${label} · synced :hexdump to peak tile`,
+          ? `zoomed ${label} · expanded radial sub-tensors`
+          : `focused ${label}`,
         kind: 'ok',
       });
     },
-    [flyCamera, layerSummaries, layout, provider]
+    [flyCamera, layout, pair, provider, tensorStats]
   );
 
   const handleResetView = useCallback(() => {
     setFocusedLayer(null);
     setExpandedLayer(null);
     setActiveTab('model');
-    const res = computeLayout(layout, provider, null);
-    flyCamera(res.defaultCamera.position, res.defaultCamera.target, 1.0);
+    const res = computeLayout(layout, provider, null, pair);
+    flyCamera(res.defaultCamera.position, res.defaultCamera.target, 0.95);
     setStatus({ message: `camera & focus reset (${layout})`, kind: 'info' });
-  }, [flyCamera, layout, provider]);
+  }, [flyCamera, layout, pair, provider]);
 
   const handleSelectTile = useCallback(
     (tileIndex: number) => {
       setSelectedTileIndex(tileIndex);
-      const t = allTiles[tileIndex];
-      if (t) {
-        setStatus({
-          message: `:hexdump ${t.shortName}[${t.rowStart}:${t.rowEnd}, ${t.colStart}:${t.colEnd}] · max|w|=${t.maxAbs.toFixed(t.maxAbs >= 10 ? 1 : 3)}`,
-          kind: 'info',
-        });
-      }
-    },
-    [allTiles]
-  );
-
-  const handleClickLayerSummary = useCallback(
-    (summary: LayerOutlierSummary) => {
-      zoomToLayer(summary.layerIndex, false);
-    },
-    [zoomToLayer]
-  );
-
-  const handleJumpToOutlierTile = useCallback(
-    (tile: TileSummary) => {
-      setActiveTab('model');
-      setSelectedTileIndex(tile.globalIndex);
-      setFocusedLayer(tile.layerIndex);
-      const res = activeLayoutRef.current ?? computeLayout(layout, provider, expandedLayer);
-      const i3 = tile.globalIndex * 3;
-      const tx = res.positions[i3] ?? 0;
-      const ty = res.positions[i3 + 1] ?? 0;
-      const tz = res.positions[i3 + 2] ?? 0;
-      flyCamera([tx + 5.5, ty + 4.8, tz + 7.2], [tx, ty, tz], 1.1);
+      const ev = pair.getElementView(tileIndex, alphaRef.current);
       setStatus({
-        message: `jumped to ${tile.shortName}[${tile.rowStart}:${tile.rowEnd}, ${tile.colStart}:${tile.colEnd}]`,
+        message: `${ev.tensorId}[${ev.row},${ev.col}] · A=${ev.valA.toFixed(4)} → B=${ev.valB.toFixed(4)} · Δ=${ev.delta >= 0 ? '+' : ''}${ev.delta.toFixed(4)}${ev.signFlip ? ' [SIGN FLIP]' : ''}`,
+        kind: 'info',
+      });
+    },
+    [pair]
+  );
+
+  const handleSelectTensorStats = useCallback(
+    (st: TemporalTensorStats) => {
+      setActiveTab('model');
+      setSelectedTileIndex(st.dominantElementIndex);
+      setFocusedLayer(st.layerIndex);
+      const res = activeLayoutRef.current ?? computeLayout(layout, provider, expandedLayer, pair);
+      const center = res.tensorCenters.get(st.tensorId);
+      if (center) {
+        flyCamera([center[0] + 4.5, center[1] + 10.5, center[2] + 12.5], center, 1.0);
+      }
+      setStatus({
+        message: `${st.tensorId} · rms|Δ|=${st.rmsDelta.toFixed(4)} · max|Δ|=${st.maxAbsDelta.toFixed(4)} · coh=${st.meanCoherence.toFixed(2)} · flips=${st.signFlipCount}`,
         kind: 'ok',
       });
     },
-    [expandedLayer, flyCamera, layout, provider]
+    [expandedLayer, flyCamera, layout, pair, provider]
   );
+
+  const handleJumpToElement = useCallback(
+    (el: TemporalElementView) => {
+      setActiveTab('model');
+      setSelectedTileIndex(el.globalIndex);
+      const res = activeLayoutRef.current ?? computeLayout(layout, provider, expandedLayer, pair);
+      const i3 = el.globalIndex * 3;
+      const tx = res.positions[i3] ?? 0;
+      const ty = res.positions[i3 + 1] ?? 0;
+      const tz = res.positions[i3 + 2] ?? 0;
+      flyCamera([tx + 5.5, ty + 7.5, tz + 9.0], [tx, ty, tz], 1.0);
+      setStatus({
+        message: `jumped to ${el.tensorId}[${el.row},${el.col}] · Δ=${el.delta >= 0 ? '+' : ''}${el.delta.toFixed(4)}`,
+        kind: 'ok',
+      });
+    },
+    [expandedLayer, flyCamera, layout, pair, provider]
+  );
+
+  const handleJumpEndpoint = useCallback(
+    (ep: 'A' | 'B') => {
+      setPlaybackMode('paused');
+      setAlphaImmediate(ep === 'A' ? 0 : 1, ep === 'A' ? -1 : 1);
+      setStatus({
+        message: `snapped to Endpoint ${ep} (${ep === 'A' ? pair.summary.labelA : pair.summary.labelB})`,
+        kind: 'info',
+      });
+    },
+    [pair.summary.labelA, pair.summary.labelB, setAlphaImmediate]
+  );
+
+  const handleSwapEndpoints = useCallback(() => {
+    setPlaybackMode('paused');
+    const target = alphaRef.current < 0.5 ? 1 : 0;
+    setAlphaImmediate(target, target === 1 ? 1 : -1);
+  }, [setAlphaImmediate]);
 
   const handleExecuteCommand = useCallback(
     (raw: string) => {
-      const parsed = parseCommand(raw);
+      const parsed = parseCommand(raw, provider.metadata.numLayers);
       switch (parsed.type) {
+        case 'experiment':
+          handleSelectExperiment(parsed.id);
+          break;
+        case 'alpha':
+          setPlaybackMode('paused');
+          setAlphaImmediate(parsed.value);
+          setStatus({ message: `α → ${parsed.value.toFixed(2)}`, kind: 'ok' });
+          break;
+        case 'play':
+          setPlaybackMode(parsed.mode);
+          setStatus({ message: `playback → ${parsed.mode}`, kind: 'ok' });
+          break;
+        case 'steps':
+          handleChangeSteps(parsed.stepA, parsed.stepB);
+          break;
+        case 'deform':
+          setDeformMode(parsed.mode);
+          setStatus({ message: `deform → ${parsed.mode}`, kind: 'ok' });
+          break;
+        case 'vectors':
+          setShowDeltaVectors((prev) =>
+            parsed.value === 'toggle' ? !prev : parsed.value === 'on'
+          );
+          setStatus({ message: `delta vectors ${parsed.value}`, kind: 'info' });
+          break;
         case 'layout':
           switchLayout(parsed.mode);
           break;
@@ -270,19 +463,13 @@ export const App: React.FC = () => {
           break;
         case 'select_tensor': {
           const q = parsed.query.toLowerCase();
-          const matchingTiles = allTiles.filter(
-            (t) =>
-              t.shortName.toLowerCase().includes(q) || t.tensorId.toLowerCase().includes(q)
+          const found = tensorStats.find(
+            (st) => st.shortName.toLowerCase().includes(q) || st.tensorId.toLowerCase().includes(q)
           );
-          if (matchingTiles.length === 0) {
+          if (!found) {
             setStatus({ message: `No tensor matching "${parsed.query}"`, kind: 'error' });
           } else {
-            // Pick highest-magnitude tile in that tensor
-            let best = matchingTiles[0];
-            for (const cand of matchingTiles) {
-              if (cand.maxAbs > best.maxAbs) best = cand;
-            }
-            handleJumpToOutlierTile(best);
+            handleSelectTensorStats(found);
           }
           break;
         }
@@ -290,7 +477,6 @@ export const App: React.FC = () => {
           setShowLandmarkPins((prev) =>
             parsed.value === 'toggle' ? !prev : parsed.value === 'on'
           );
-          setStatus({ message: `landmark pins ${parsed.value}`, kind: 'info' });
           break;
         case 'drawer':
           setDrawersOpen((prev) =>
@@ -308,20 +494,55 @@ export const App: React.FC = () => {
           break;
       }
     },
-    [allTiles, handleJumpToOutlierTile, handleResetView, layout, switchLayout, zoomToLayer]
+    [
+      handleChangeSteps,
+      handleResetView,
+      handleSelectExperiment,
+      handleSelectTensorStats,
+      layout,
+      provider.metadata.numLayers,
+      setAlphaImmediate,
+      switchLayout,
+      tensorStats,
+      zoomToLayer,
+    ]
   );
 
-  // Fast single-key Vi/workbench shortcuts when command input is not focused
+  // Fast keyboard workbench shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
+      if (e.key === ' ') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          setPlaybackMode((m) => (m === 'reverse' ? 'paused' : 'reverse'));
+        } else {
+          setPlaybackMode((m) => (m === 'forward' ? 'paused' : 'forward'));
+        }
+        return;
+      }
+
       switch (e.key) {
         case 'Escape':
           if (showHelp) setShowHelp(false);
           else if (activeTab !== 'model') setActiveTab('model');
+          break;
+        case 'a':
+          handleJumpEndpoint('A');
+          break;
+        case 'b':
+          handleJumpEndpoint('B');
+          break;
+        case '[':
+          setPlaybackMode('paused');
+          setAlphaImmediate(alphaRef.current - 0.05, -1);
+          break;
+        case ']':
+          setPlaybackMode('paused');
+          setAlphaImmediate(alphaRef.current + 0.05, 1);
           break;
         case '1':
           switchLayout('wall');
@@ -338,21 +559,28 @@ export const App: React.FC = () => {
         case '5':
           switchLayout('scatter');
           break;
-        case 'h':
-          setShadeMode('hypso');
-          setStatus({ message: 'shader → hypso', kind: 'ok' });
+        case 'd':
+          setShadeMode('delta-flow');
+          setStatus({ message: 'shader → delta-flow', kind: 'ok' });
           break;
-        case 'b':
-          setShadeMode('bf16-lattice');
-          setStatus({ message: 'shader → bf16-lattice', kind: 'ok' });
+        case 'e':
+          setShadeMode('state-echo');
+          setStatus({ message: 'shader → state-echo', kind: 'ok' });
           break;
-        case 'x':
-          setShadeMode('outlier-xray');
-          setStatus({ message: 'shader → outlier-xray', kind: 'ok' });
+        case 's':
+          setShadeMode('sign-crossing');
+          setStatus({ message: 'shader → sign-crossing', kind: 'ok' });
           break;
-        case 'p':
-          setShadeMode('sign-polarity');
-          setStatus({ message: 'shader → sign-polarity', kind: 'ok' });
+        case 'c':
+          setShadeMode('coherence-field');
+          setStatus({ message: 'shader → coherence-field', kind: 'ok' });
+          break;
+        case 't':
+          setShadeMode('tensor-energy');
+          setStatus({ message: 'shader → tensor-energy', kind: 'ok' });
+          break;
+        case 'v':
+          setShowDeltaVectors((v) => !v);
           break;
         case 'r':
           handleResetView();
@@ -364,13 +592,9 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab, handleResetView, showHelp, switchLayout]);
+  }, [activeTab, handleJumpEndpoint, handleResetView, setAlphaImmediate, showHelp, switchLayout]);
 
   const selectedTile = allTiles[selectedTileIndex] ?? allTiles[0];
-  const selectedSlice = useMemo(
-    () => provider.getTileSlice(selectedTile.globalIndex),
-    [provider, selectedTile.globalIndex]
-  );
 
   const cycleContours = useCallback(() => {
     setContours((cur) => {
@@ -381,43 +605,79 @@ export const App: React.FC = () => {
     });
   }, []);
 
+  const cycleGain = useCallback(() => {
+    setGainMode((cur) => {
+      const idx = GAIN_PRESETS.indexOf(cur);
+      const next = GAIN_PRESETS[(idx + 1) % GAIN_PRESETS.length];
+      setStatus({ message: `Δ visual gain → ${next}`, kind: 'info' });
+      return next;
+    });
+  }, []);
+
+  const cycleSpeed = useCallback(() => {
+    setSpeed((cur) => {
+      const idx = SPEED_PRESETS.indexOf(cur);
+      return SPEED_PRESETS[(idx + 1) % SPEED_PRESETS.length];
+    });
+  }, []);
+
+  const shadeMeta = SHADE_MODE_META[shadeMode];
+
   return (
     <div className="workbench">
       <TopBar
         metadata={provider.metadata}
+        summary={pair.summary}
+        experimentId={experimentId}
         activeTab={activeTab}
         layout={layout}
         shadeMode={shadeMode}
+        deformMode={deformMode}
+        gainMode={gainMode}
         contours={contours}
         morphProgress={morphProgress}
         instanceCount={allTiles.length}
         telemetry={telemetry}
         showLandmarkPins={showLandmarkPins}
+        showDeltaVectors={showDeltaVectors}
         drawersOpen={drawersOpen}
         expandedLayer={expandedLayer}
+        onSelectExperiment={handleSelectExperiment}
         onSelectTab={setActiveTab}
         onSelectLayout={switchLayout}
         onSelectShade={(m) => {
           setShadeMode(m);
-          setStatus({ message: `shader → ${m}`, kind: 'ok' });
+          setStatus({ message: `shader → ${m} (${SHADE_MODE_META[m].description})`, kind: 'ok' });
         }}
+        onSelectDeform={(d) => {
+          setDeformMode(d);
+          setStatus({ message: `deform → ${d}`, kind: 'ok' });
+        }}
+        onCycleGain={cycleGain}
         onCycleContours={cycleContours}
         onTogglePins={() => setShowLandmarkPins((v) => !v)}
+        onToggleVectors={() => setShowDeltaVectors((v) => !v)}
         onToggleDrawers={() => setDrawersOpen((v) => !v)}
         onResetView={handleResetView}
       />
 
       <main className="viewport-stage">
         <AtlasScene
-          provider={provider}
+          pair={pair}
           layout={layout}
           shadeMode={shadeMode}
+          deformMode={deformMode}
+          gainMode={gainMode}
+          alpha={alpha}
+          alphaRef={alphaRef}
+          direction={direction}
           contours={contours}
           selectedTileIndex={selectedTile.globalIndex}
           hoveredTileIndex={hoveredTileIndex}
           focusedLayer={focusedLayer}
           expandedLayer={expandedLayer}
           showLandmarkPins={showLandmarkPins && activeTab === 'model'}
+          showDeltaVectors={showDeltaVectors}
           cameraFlight={cameraFlight}
           onSelectTile={handleSelectTile}
           onHoverTile={setHoveredTileIndex}
@@ -426,18 +686,45 @@ export const App: React.FC = () => {
           onCameraTelemetry={setTelemetry}
         />
 
-        {/* Compact floating legend & quick spine-zoom chip */}
+        {/* Floating Temporal Transport & Scrubber Dock */}
+        {activeTab === 'model' && (
+          <TemporalDock
+            experimentId={experimentId}
+            summary={pair.summary}
+            alpha={alpha}
+            direction={direction}
+            playbackMode={playbackMode}
+            speed={speed}
+            stepA={stepA}
+            stepB={stepB}
+            onChangeAlpha={(v) => {
+              setPlaybackMode('paused');
+              setAlphaImmediate(v);
+            }}
+            onJumpEndpoint={handleJumpEndpoint}
+            onSwapEndpoints={handleSwapEndpoints}
+            onSetPlayback={setPlaybackMode}
+            onCycleSpeed={cycleSpeed}
+            onChangeSteps={handleChangeSteps}
+            onAdvanceSequenceWindow={handleAdvanceSequenceWindow}
+          />
+        )}
+
+        {/* Bottom-right Shader Legend & Spine Quick Expand */}
         {activeTab === 'model' && (
           <div className="viewport-hud-corner">
             {layout === 'spine' && (
               <div className="spine-quick-chip">
-                <button
-                  type="button"
-                  className="mini-btn mini-btn--accent"
-                  onClick={() => zoomToLayer(27, true)}
-                >
-                  :zoom layer 27
-                </button>
+                {Array.from({ length: provider.metadata.numLayers }, (_, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    className={`mini-btn ${expandedLayer === idx ? 'mini-btn--accent' : ''}`}
+                    onClick={() => zoomToLayer(idx, true)}
+                  >
+                    expand B{idx}
+                  </button>
+                ))}
                 {expandedLayer !== null && (
                   <button type="button" className="mini-btn" onClick={handleResetView}>
                     collapse
@@ -446,31 +733,9 @@ export const App: React.FC = () => {
               </div>
             )}
             <div className="shader-legend">
-              <span className="legend-title">{shadeMode}</span>
-              {shadeMode === 'hypso' && (
-                <>
-                  <span className="legend-bar legend-bar--hypso" />
-                  <span className="legend-ticks">low → ridge → outlier</span>
-                </>
-              )}
-              {shadeMode === 'bf16-lattice' && (
-                <>
-                  <span className="legend-bar legend-bar--lattice" />
-                  <span className="legend-ticks">alloy → gold → spike</span>
-                </>
-              )}
-              {shadeMode === 'outlier-xray' && (
-                <>
-                  <span className="legend-bar legend-bar--xray" />
-                  <span className="legend-ticks">|w|&lt;3σ glass · &gt;3σ neon</span>
-                </>
-              )}
-              {shadeMode === 'sign-polarity' && (
-                <>
-                  <span className="legend-bar legend-bar--sign" />
-                  <span className="legend-ticks">-cyan | 0 | +amber</span>
-                </>
-              )}
+              <span className="legend-title">{shadeMeta.label}</span>
+              <span className={`legend-bar legend-bar--${shadeMode}`} />
+              <span className="legend-ticks">{shadeMeta.legendTicks}</span>
             </div>
           </div>
         )}
@@ -478,28 +743,36 @@ export const App: React.FC = () => {
         <BufferOverlays
           activeTab={activeTab}
           shadeMode={shadeMode}
+          deformMode={deformMode}
+          alpha={alpha}
+          direction={direction}
           contours={contours}
           morphProgress={morphProgress}
           selectedTileIndex={selectedTile.globalIndex}
           focusedLayer={focusedLayer}
-          topOutliers={topOutliers}
+          summary={pair.summary}
+          topChanges={topChanges}
           showHelp={showHelp}
           onCloseOverlay={() => setActiveTab('model')}
           onCloseHelp={() => setShowHelp(false)}
           onSelectShade={(m) => setShadeMode(m)}
-          onJumpToOutlierTile={handleJumpToOutlierTile}
+          onJumpToElement={handleJumpToElement}
         />
       </main>
 
       {drawersOpen && (
         <div className="bottom-drawers">
-          <HexDumpPane tile={selectedTile} slice={selectedSlice} />
+          <HexDumpPane
+            pair={pair}
+            tile={selectedTile}
+            alpha={alpha}
+            onSelectElement={handleSelectTile}
+          />
           <OutliersHealthPane
-            layerSummaries={layerSummaries}
+            tensorStats={tensorStats}
             healthReport={healthReport}
-            focusedLayer={focusedLayer}
-            selectedLayer={selectedTile.layerIndex}
-            onClickLayer={handleClickLayerSummary}
+            selectedTensorId={selectedTile.tensorId}
+            onSelectTensor={handleSelectTensorStats}
           />
         </div>
       )}

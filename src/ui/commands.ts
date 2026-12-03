@@ -1,10 +1,19 @@
-import type { LayoutMode, ShadeMode } from '../scene';
+import type { ExperimentId } from '../data';
+import type { DeformMode, LayoutMode, ShadeMode } from '../scene';
 
 export type BufferTab = 'model' | 'shader' | 'outliers';
+
+export type PlaybackMode = 'paused' | 'forward' | 'reverse' | 'pingpong';
 
 export type ParsedCommand =
   | { type: 'layout'; mode: LayoutMode }
   | { type: 'shade'; mode: ShadeMode }
+  | { type: 'deform'; mode: DeformMode }
+  | { type: 'experiment'; id: ExperimentId }
+  | { type: 'alpha'; value: number }
+  | { type: 'play'; mode: PlaybackMode }
+  | { type: 'steps'; stepA: number; stepB: number }
+  | { type: 'vectors'; value: 'on' | 'off' | 'toggle' }
   | { type: 'contours'; count: number }
   | { type: 'zoom_layer'; layer: number }
   | { type: 'zoom_reset' }
@@ -16,25 +25,46 @@ export type ParsedCommand =
   | { type: 'error'; message: string };
 
 export const COMMAND_SUGGESTIONS = [
+  'exp training-sequence',
+  'exp uniform-shift',
+  'exp localized-patch',
+  'exp sign-reversals',
+  'exp sparse-spikes',
+  'exp distributed-drift',
+  'exp coherent-patterns',
+  'exp identical-null',
+  'shade delta-flow',
+  'shade state-echo',
+  'shade sign-crossing',
+  'shade coherence-field',
+  'shade tensor-energy',
+  'deform relief',
+  'deform bipolar-delta',
+  'deform state-height',
+  'alpha 0',
+  'alpha 0.5',
+  'alpha 1',
+  'play forward',
+  'play reverse',
+  'play pingpong',
+  'play stop',
+  'step 400 1600',
+  'step 0 3000',
   'layout wall',
   'layout spine',
   'layout curtain',
   'layout torus',
   'layout scatter',
-  'layout radial-fan',
-  'shade hypso',
-  'shade bf16-lattice',
-  'shade outlier-xray',
-  'shade sign-polarity',
-  'contours 10',
-  'contours 20',
-  'contours 0',
-  'zoom layer 27',
-  'zoom layer 26',
   'zoom layer 0',
+  'zoom layer 1',
+  'zoom embed',
+  'zoom output',
   'zoom reset',
-  'select L27.gate',
-  'select L27.post_ln',
+  'select B0.q.w',
+  'select B1.mlp0.w',
+  'select token',
+  'vectors toggle',
+  'contours 10',
   'pins toggle',
   'drawer toggle',
   'buf 1',
@@ -44,7 +74,7 @@ export const COMMAND_SUGGESTIONS = [
   'help',
 ];
 
-export function parseCommand(raw: string): ParsedCommand {
+export function parseCommand(raw: string, numLayers = 2): ParsedCommand {
   const cleaned = raw.trim().replace(/^:+/, '').trim();
   if (!cleaned) {
     return { type: 'error', message: 'Empty command. Try :help' };
@@ -55,36 +85,117 @@ export function parseCommand(raw: string): ParsedCommand {
   const arg1 = parts[1]?.toLowerCase() ?? '';
   const arg2 = parts[2]?.toLowerCase() ?? '';
 
-  if (cmd === 'layout' || cmd === 'l') {
-    if (arg1 === 'wall' || arg1 === 'terrain') return { type: 'layout', mode: 'wall' };
-    if (arg1 === 'spine' || arg1 === 'pods') return { type: 'layout', mode: 'spine' };
-    if (arg1 === 'curtain' || arg1 === 'ribbons') return { type: 'layout', mode: 'curtain' };
-    if (arg1 === 'torus' || arg1 === 'radial-fan' || arg1 === 'radial' || arg1 === 'core') {
-      return { type: 'layout', mode: 'torus' };
+  if (cmd === 'exp' || cmd === 'experiment' || cmd === 'e') {
+    if (arg1.startsWith('train') || arg1.startsWith('traj') || arg1 === 'seq') {
+      return { type: 'experiment', id: 'training-sequence' };
     }
-    if (arg1 === 'scatter' || arg1 === 'cloud' || arg1 === 'spectral') {
-      return { type: 'layout', mode: 'scatter' };
+    if (arg1.startsWith('uni')) return { type: 'experiment', id: 'uniform-shift' };
+    if (arg1.startsWith('loc') || arg1.startsWith('patch')) {
+      return { type: 'experiment', id: 'localized-patch' };
+    }
+    if (arg1.startsWith('sign') || arg1.startsWith('flip') || arg1.startsWith('rev')) {
+      return { type: 'experiment', id: 'sign-reversals' };
+    }
+    if (arg1.startsWith('spar') || arg1.startsWith('spike')) {
+      return { type: 'experiment', id: 'sparse-spikes' };
+    }
+    if (arg1.startsWith('dist') || arg1.startsWith('drift')) {
+      return { type: 'experiment', id: 'distributed-drift' };
+    }
+    if (arg1.startsWith('coh') || arg1.startsWith('pat') || arg1.startsWith('wave')) {
+      return { type: 'experiment', id: 'coherent-patterns' };
+    }
+    if (arg1.startsWith('ident') || arg1 === 'null' || arg1 === 'zero') {
+      return { type: 'experiment', id: 'identical-null' };
     }
     return {
       type: 'error',
-      message: `Unknown layout "${arg1}". Expected: wall | spine | curtain | torus | scatter | radial-fan`,
+      message:
+        'Unknown experiment. Expected: training-sequence | uniform-shift | localized-patch | sign-reversals | sparse-spikes | distributed-drift | coherent-patterns | identical-null',
+    };
+  }
+
+  if (cmd === 'alpha' || cmd === 't' || cmd === 'scrub') {
+    const v = Number(arg1);
+    if (!Number.isFinite(v) || v < 0 || v > 1) {
+      return { type: 'error', message: 'Expected :alpha <0.0..1.0>' };
+    }
+    return { type: 'alpha', value: v };
+  }
+
+  if (cmd === 'play' || cmd === 'anim') {
+    if (arg1 === 'fwd' || arg1 === 'forward' || arg1 === '') return { type: 'play', mode: 'forward' };
+    if (arg1 === 'rev' || arg1 === 'reverse' || arg1 === 'back') return { type: 'play', mode: 'reverse' };
+    if (arg1 === 'loop' || arg1 === 'pingpong' || arg1 === 'bounce') return { type: 'play', mode: 'pingpong' };
+    if (arg1 === 'stop' || arg1 === 'pause' || arg1 === 'off') return { type: 'play', mode: 'paused' };
+    return { type: 'error', message: 'Expected :play forward | reverse | pingpong | stop' };
+  }
+
+  if (cmd === 'step' || cmd === 'steps') {
+    const a = Number(arg1);
+    const b = Number(arg2);
+    if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || a > 3000 || b < 0 || b > 3000) {
+      return { type: 'error', message: 'Expected :step <0..3000> <0..3000> (multiples of 10)' };
+    }
+    return {
+      type: 'steps',
+      stepA: Math.round(a / 10) * 10,
+      stepB: Math.round(b / 10) * 10,
+    };
+  }
+
+  if (cmd === 'deform' || cmd === 'relief' || cmd === 'd') {
+    if (arg1 === 'relief' || arg1 === 'hybrid') return { type: 'deform', mode: 'relief' };
+    if (arg1 === 'bipolar-delta' || arg1 === 'bipolar' || arg1 === 'delta') {
+      return { type: 'deform', mode: 'bipolar-delta' };
+    }
+    if (arg1 === 'state-height' || arg1 === 'state' || arg1 === 'height') {
+      return { type: 'deform', mode: 'state-height' };
+    }
+    return {
+      type: 'error',
+      message: 'Expected :deform relief | bipolar-delta | state-height',
+    };
+  }
+
+  if (cmd === 'vectors' || cmd === 'vec' || cmd === 'stems') {
+    if (arg1 === 'on' || arg1 === '1') return { type: 'vectors', value: 'on' };
+    if (arg1 === 'off' || arg1 === '0') return { type: 'vectors', value: 'off' };
+    return { type: 'vectors', value: 'toggle' };
+  }
+
+  if (cmd === 'layout' || cmd === 'l') {
+    if (arg1 === 'wall' || arg1 === 'terrain' || arg1 === 'table') return { type: 'layout', mode: 'wall' };
+    if (arg1 === 'spine' || arg1 === 'stack' || arg1 === 'pods') return { type: 'layout', mode: 'spine' };
+    if (arg1 === 'curtain' || arg1 === 'ribbons') return { type: 'layout', mode: 'curtain' };
+    if (arg1 === 'torus' || arg1 === 'core') return { type: 'layout', mode: 'torus' };
+    if (arg1 === 'scatter' || arg1 === 'phase' || arg1 === 'cloud') return { type: 'layout', mode: 'scatter' };
+    return {
+      type: 'error',
+      message: `Unknown layout "${arg1}". Expected: wall | spine | curtain | torus | scatter`,
     };
   }
 
   if (cmd === 'shade' || cmd === 'shader' || cmd === 's') {
-    if (arg1 === 'hypso' || arg1 === 'terrain') return { type: 'shade', mode: 'hypso' };
-    if (arg1 === 'bf16-lattice' || arg1 === 'lattice' || arg1 === 'bf16' || arg1 === 'metal') {
-      return { type: 'shade', mode: 'bf16-lattice' };
+    if (arg1 === 'delta-flow' || arg1 === 'delta' || arg1 === 'flow') {
+      return { type: 'shade', mode: 'delta-flow' };
     }
-    if (arg1 === 'outlier-xray' || arg1 === 'xray' || arg1 === 'outlier') {
-      return { type: 'shade', mode: 'outlier-xray' };
+    if (arg1 === 'state-echo' || arg1 === 'state' || arg1 === 'echo') {
+      return { type: 'shade', mode: 'state-echo' };
     }
-    if (arg1 === 'sign-polarity' || arg1 === 'sign' || arg1 === 'polarity' || arg1 === 'bipolar') {
-      return { type: 'shade', mode: 'sign-polarity' };
+    if (arg1 === 'sign-crossing' || arg1 === 'sign' || arg1 === 'flip' || arg1 === 'crossing') {
+      return { type: 'shade', mode: 'sign-crossing' };
+    }
+    if (arg1 === 'coherence-field' || arg1 === 'coherence' || arg1 === 'coh') {
+      return { type: 'shade', mode: 'coherence-field' };
+    }
+    if (arg1 === 'tensor-energy' || arg1 === 'energy' || arg1 === 'tensor') {
+      return { type: 'shade', mode: 'tensor-energy' };
     }
     return {
       type: 'error',
-      message: `Unknown shader "${arg1}". Expected: hypso | bf16-lattice | outlier-xray | sign-polarity`,
+      message:
+        `Unknown shader "${arg1}". Expected: delta-flow | state-echo | sign-crossing | coherence-field | tensor-energy`,
     };
   }
 
@@ -100,21 +211,21 @@ export function parseCommand(raw: string): ParsedCommand {
     if (arg1 === 'reset' || arg1 === 'all' || arg1 === 'out') {
       return { type: 'zoom_reset' };
     }
-    const targetToken = arg1 === 'layer' ? arg2 : arg1;
-    if (targetToken === 'embed' || targetToken === 'embed_tokens') {
+    const targetToken = arg1 === 'layer' || arg1 === 'block' ? arg2 : arg1;
+    if (targetToken === 'embed' || targetToken === 'token' || targetToken === 'pos') {
       return { type: 'zoom_layer', layer: -1 };
     }
-    if (targetToken === 'lm_head' || targetToken === 'head') {
-      return { type: 'zoom_layer', layer: 28 };
+    if (targetToken === 'output' || targetToken === 'out' || targetToken === 'lm_head' || targetToken === 'head') {
+      return { type: 'zoom_layer', layer: numLayers };
     }
-    const numStr = targetToken.replace(/^l/i, '');
+    const numStr = targetToken.replace(/^[lb]/i, '');
     const layerNum = Number(numStr);
-    if (Number.isInteger(layerNum) && layerNum >= 0 && layerNum <= 27) {
+    if (Number.isInteger(layerNum) && layerNum >= 0 && layerNum < numLayers) {
       return { type: 'zoom_layer', layer: layerNum };
     }
     return {
       type: 'error',
-      message: 'Expected :zoom layer <0..27|embed|lm_head> or :zoom reset',
+      message: `Expected :zoom layer <0..${numLayers - 1}|embed|output> or :zoom reset`,
     };
   }
 
@@ -122,9 +233,9 @@ export function parseCommand(raw: string): ParsedCommand {
     return { type: 'zoom_reset' };
   }
 
-  if (cmd === 'select' || cmd === 'sel' || cmd === 'hexdump') {
+  if (cmd === 'select' || cmd === 'sel' || cmd === 'inspect' || cmd === 'hexdump') {
     const q = parts.slice(1).join(' ');
-    if (!q) return { type: 'error', message: 'Expected :select <tensor> (e.g. :select L27.gate)' };
+    if (!q) return { type: 'error', message: 'Expected :select <tensor> (e.g. :select B0.q.w)' };
     return { type: 'select_tensor', query: q };
   }
 
@@ -145,7 +256,7 @@ export function parseCommand(raw: string): ParsedCommand {
     if (arg1 === '2' || arg1.includes('atlas') || arg1.includes('glsl')) {
       return { type: 'buf', tab: 'shader' };
     }
-    if (arg1 === '3' || arg1.includes('out')) return { type: 'buf', tab: 'outliers' };
+    if (arg1 === '3' || arg1.includes('delta') || arg1.includes('out')) return { type: 'buf', tab: 'outliers' };
     return { type: 'error', message: 'Expected :buf <1|2|3>' };
   }
 

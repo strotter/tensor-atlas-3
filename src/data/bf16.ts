@@ -1,4 +1,4 @@
-import type { BF16Breakdown } from './types';
+import type { BF16Breakdown, FP32Breakdown } from './types';
 
 // Shared scratch buffers to avoid allocations in tight conversion loops
 const scratchBuf = new ArrayBuffer(4);
@@ -62,5 +62,34 @@ export function decodeBf16Bits(word: number): BF16Breakdown {
     mantissa,
     exponentBits: exponent.toString(2).padStart(8, '0'),
     mantissaBits: mantissa.toString(2).padStart(7, '0'),
+  };
+}
+
+/**
+ * Formats an IEEE-754 float32 value as lowercase 8-character hex.
+ */
+export function fp32ToHex(val: number): string {
+  scratchF32[0] = val;
+  return (scratchU32[0] >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * Returns full lossless IEEE-754 float32 sign / exponent / mantissa breakdown.
+ */
+export function decodeFp32Bits(val: number): FP32Breakdown {
+  scratchF32[0] = val;
+  const w = scratchU32[0] >>> 0;
+  const sign = (w >>> 31) & 1;
+  const exponent = (w >>> 23) & 0xff;
+  const mantissa = w & 0x7fffff;
+  return {
+    word: w,
+    hex: w.toString(16).padStart(8, '0'),
+    value: scratchF32[0],
+    sign,
+    exponent,
+    mantissa,
+    exponentBits: exponent.toString(2).padStart(8, '0'),
+    mantissaBits: mantissa.toString(2).padStart(23, '0'),
   };
 }

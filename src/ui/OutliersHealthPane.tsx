@@ -1,71 +1,85 @@
-import React, { useMemo } from 'react';
-import type { HealthCheckReport, LayerOutlierSummary } from '../data';
+import React, { useMemo, useState } from 'react';
+import type { HealthCheckReport, TemporalTensorStats } from '../data';
 
 export interface OutliersHealthPaneProps {
-  layerSummaries: readonly LayerOutlierSummary[];
+  tensorStats: readonly TemporalTensorStats[];
   healthReport: HealthCheckReport;
-  focusedLayer: number | null;
-  selectedLayer: number;
-  onClickLayer: (summary: LayerOutlierSummary) => void;
+  selectedTensorId: string;
+  onSelectTensor: (stats: TemporalTensorStats) => void;
 }
 
 export const OutliersHealthPane: React.FC<OutliersHealthPaneProps> = ({
-  layerSummaries,
+  tensorStats,
   healthReport,
-  focusedLayer,
-  selectedLayer,
-  onClickLayer,
+  selectedTensorId,
+  onSelectTensor,
 }) => {
-  const maxOutliers = useMemo(() => {
-    let m = 1;
-    for (const s of layerSummaries) {
-      if (s.outlierCount > m) m = s.outlierCount;
-    }
-    return m;
-  }, [layerSummaries]);
+  const [sortBy, setSortBy] = useState<'energy' | 'arch'>('energy');
+
+  const rows = useMemo(() => {
+    if (sortBy === 'arch') return tensorStats;
+    return [...tensorStats].sort((a, b) => b.rmsDelta - a.rmsDelta);
+  }, [tensorStats, sortBy]);
 
   return (
     <section className="drawer-pane drawer-pane--right">
-      {/* Left sub-pane: :copen outliers */}
+      {/* Left sub-pane: Per-Tensor Temporal Update Leaderboard */}
       <div className="subpane subpane--outliers">
         <div className="pane-header">
           <div className="pane-title-group">
-            <span className="pane-cmd">:copen outliers</span>
-            <span className="pane-sub-hint">click layer → fly camera</span>
+            <span className="pane-cmd">:tensors Δ</span>
+            <span className="pane-sub-hint">click → fly &amp; inspect</span>
           </div>
-          <span className="pane-stat">{layerSummaries.length} bands</span>
+          <div className="pane-actions">
+            <button
+              type="button"
+              className={`mini-btn ${sortBy === 'energy' ? 'mini-btn--accent' : ''}`}
+              onClick={() => setSortBy('energy')}
+            >
+              by |Δ|
+            </button>
+            <button
+              type="button"
+              className={`mini-btn ${sortBy === 'arch' ? 'mini-btn--accent' : ''}`}
+              onClick={() => setSortBy('arch')}
+            >
+              arch
+            </button>
+          </div>
         </div>
 
         <div className="outlier-list">
-          {layerSummaries.map((item) => {
-            const pct = Math.min(100, (item.outlierCount / maxOutliers) * 100);
-            const isFocused = focusedLayer === item.layerIndex;
-            const isSelected = selectedLayer === item.layerIndex;
-            const isHot = item.layerIndex >= 25 || item.hasLayerNormSpike;
+          {rows.map((st) => {
+            const pct = Math.min(100, st.normalizedEnergy * 100);
+            const isSelected = st.tensorId === selectedTensorId;
+            const netPos = st.meanDelta >= 0;
 
             return (
               <button
-                key={item.layerIndex}
+                key={st.tensorId}
                 type="button"
-                className={`outlier-row ${isFocused ? 'outlier-row--focused' : ''} ${isSelected ? 'outlier-row--selected' : ''}`}
-                onClick={() => onClickLayer(item)}
+                className={`outlier-row tensor-row ${isSelected ? 'outlier-row--focused' : ''}`}
+                onClick={() => onSelectTensor(st)}
+                title={`${st.tensorId} [${st.shape[0]}×${st.shape[1]}] · rms|Δ|=${st.rmsDelta.toFixed(4)} · max|Δ|=${st.maxAbsDelta.toFixed(4)} · flips=${st.signFlipCount} · coh=${st.meanCoherence.toFixed(2)}`}
               >
-                <span className="ol-label">{item.label}</span>
+                <span className="ol-label">{st.shortName}</span>
                 <div className="ol-bar-track">
                   <div
-                    className={`ol-bar-fill ${isHot ? 'ol-bar-fill--hot' : ''}`}
-                    style={{ width: `${Math.max(item.outlierCount > 0 ? 4 : 0, pct)}%` }}
+                    className={`ol-bar-fill ${st.maxAbsDelta < 1e-6 ? 'ol-bar-fill--zero' : netPos ? 'ol-bar-fill--pos' : 'ol-bar-fill--neg'}`}
+                    style={{ width: `${st.maxAbsDelta > 1e-6 ? Math.max(4, pct) : 0}%` }}
                   />
                 </div>
-                <span className={`ol-count ${item.outlierCount > 20 ? 'ol-count--hot' : ''}`}>
-                  {String(item.outlierCount).padStart(3, ' ')}
+                <span className="ol-rms" title="RMS |Δ|">
+                  {st.rmsDelta.toFixed(3)}
                 </span>
-                <span className={`ol-max ${item.maxAbs >= 10 ? 'ol-max--spike' : ''}`}>
-                  {item.maxAbs >= 10 ? item.maxAbs.toFixed(1) : item.maxAbs.toFixed(2)}
+                <span className="ol-coh" title="Mean spatial coherence">
+                  c{st.meanCoherence.toFixed(2)}
                 </span>
                 <span className="ol-tags">
-                  {item.hasLayerNormSpike && <span className="ol-tag ol-tag--ln">LN!</span>}
-                  {item.hasMlpCluster && <span className="ol-tag ol-tag--mlp">MLP</span>}
+                  {st.signFlipCount > 0 && (
+                    <span className="ol-tag ol-tag--flip">⇄{st.signFlipCount}</span>
+                  )}
+                  {st.tiedTo && <span className="ol-tag ol-tag--tied">tied</span>}
                 </span>
               </button>
             );
@@ -73,14 +87,16 @@ export const OutliersHealthPane: React.FC<OutliersHealthPaneProps> = ({
         </div>
       </div>
 
-      {/* Right sub-pane: :checkhealth */}
+      {/* Right sub-pane: :checkhealth Temporal Diagnostics */}
       <div className="subpane subpane--health">
         <div className="pane-header">
           <div className="pane-title-group">
             <span className="pane-cmd">:checkhealth</span>
           </div>
-          <span className={`health-pill ${healthReport.allOk ? 'health-pill--ok' : 'health-pill--err'}`}>
-            {healthReport.allOk ? 'ALL OK' : 'CHECK'}
+          <span
+            className={`health-pill ${healthReport.allOk ? 'health-pill--ok' : 'health-pill--err'}`}
+          >
+            {healthReport.allOk ? 'VERIFIED' : 'CHECK'}
           </span>
         </div>
 

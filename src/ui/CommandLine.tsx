@@ -16,10 +16,10 @@ export const CommandLine: React.FC<CommandLineProps> = ({
   const [focused, setFocused] = useState(false);
   const [value, setValue] = useState('');
   const [history, setHistory] = useState<string[]>([
-    'layout wall',
-    'layout spine',
-    'zoom layer 27',
-    'shade outlier-xray',
+    'exp sign-reversals',
+    'shade sign-crossing',
+    'deform bipolar-delta',
+    'play pingpong',
   ]);
   const [histIdx, setHistIdx] = useState(-1);
 
@@ -114,7 +114,7 @@ export const CommandLine: React.FC<CommandLineProps> = ({
             setHistIdx(-1);
           }}
           onKeyDown={handleKeyDown}
-          placeholder="layout spine | shade outlier-xray | zoom layer 27 | contours 10 | help"
+          placeholder="exp sign-reversals | shade coherence-field | deform bipolar-delta | play pingpong | step 400 1600 | help"
           aria-label="Vi command line"
           spellCheck={false}
           autoComplete="off"

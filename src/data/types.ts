@@ -2,6 +2,7 @@ export type TensorDType = 'bf16' | 'fp16' | 'fp32';
 
 export type TensorComponentKind =
   | 'embed_tokens'
+  | 'position_embedding'
   | 'input_layernorm'
   | 'q_proj'
   | 'k_proj'
@@ -11,6 +12,9 @@ export type TensorComponentKind =
   | 'gate_proj'
   | 'up_proj'
   | 'down_proj'
+  | 'mlp_in'
+  | 'mlp_out'
+  | 'final_norm'
   | 'lm_head';
 
 export type ComponentGroup = 'embedding' | 'layernorm' | 'attention' | 'mlp';
@@ -25,24 +29,29 @@ export interface ModelMetadata {
   numKeyValueHeads: number;
   headDim: number;
   vocabSize: number;
+  contextSize?: number;
   dtype: TensorDType;
   tiedWeights: boolean;
   seed: number;
   totalParameters: number;
   tensorCount: number;
   tileSize: number;
+  step?: number;
+  totalCheckpoints?: number;
 }
 
 export interface TensorDescriptor {
   id: string;
   name: string;
   shortName: string;
-  /** -1 = embed_tokens, 0..numLayers-1 = transformer layers, numLayers = lm_head */
+  /** -1 = embeddings, 0..numLayers-1 = transformer blocks, numLayers = final norm & output head */
   layerIndex: number;
   component: TensorComponentKind;
   group: ComponentGroup;
   shape: readonly [number, number];
   dtype: TensorDType;
+  isBias?: boolean;
+  axes?: readonly string[];
   tiedTo?: string;
   tileSize: readonly [number, number];
   tileGrid: readonly [number, number];
@@ -156,6 +165,161 @@ export interface BF16Breakdown {
   mantissa: number;
   exponentBits: string;
   mantissaBits: string;
+}
+
+export interface FP32Breakdown {
+  word: number;
+  hex: string;
+  value: number;
+  sign: number;
+  exponent: number;
+  mantissa: number;
+  exponentBits: string;
+  mantissaBits: string;
+}
+
+export type ExperimentId =
+  | 'training-sequence'
+  | 'uniform-shift'
+  | 'localized-patch'
+  | 'sign-reversals'
+  | 'sparse-spikes'
+  | 'distributed-drift'
+  | 'coherent-patterns'
+  | 'identical-null';
+
+export interface SyntheticExperimentSpec {
+  id: ExperimentId;
+  name: string;
+  shortLabel: string;
+  tagline: string;
+  description: string;
+  expectedSignature: string;
+  recommendedShade: 'delta-flow' | 'state-echo' | 'sign-crossing' | 'coherence-field' | 'tensor-energy';
+  supportsStepSelection?: boolean;
+  defaultStepA: number;
+  defaultStepB: number;
+  labelA: string;
+  labelB: string;
+}
+
+export interface TemporalTensorStats {
+  tensorId: string;
+  shortName: string;
+  layerIndex: number;
+  component: TensorComponentKind;
+  group: ComponentGroup;
+  isBias: boolean;
+  tiedTo?: string;
+  shape: readonly [number, number];
+  paramCount: number;
+  rmsA: number;
+  rmsB: number;
+  meanDelta: number;
+  rmsDelta: number;
+  maxAbsDelta: number;
+  signedPeakDelta: number;
+  l2NormDelta: number;
+  relativeChange: number;
+  /** Normalized tensor update energy [0..1] relative to max tensor rmsDelta across model */
+  normalizedEnergy: number;
+  posCount: number;
+  negCount: number;
+  unchangedCount: number;
+  signFlipCount: number;
+  meanCoherence: number;
+  changeSparsity: number;
+  dominantElementIndex: number;
+  dominantRow: number;
+  dominantCol: number;
+  firstElementIndex: number;
+}
+
+export interface TemporalSummary {
+  experimentId: ExperimentId;
+  experimentName: string;
+  stepA: number;
+  stepB: number;
+  labelA: string;
+  labelB: string;
+  totalElements: number;
+  uniqueParameters: number;
+  changedCount: number;
+  changedFraction: number;
+  posDeltaCount: number;
+  negDeltaCount: number;
+  signFlipCount: number;
+  globalMaxAbsA: number;
+  globalMaxAbsB: number;
+  globalMaxAbsVal: number;
+  globalMaxAbsDelta: number;
+  globalRmsDelta: number;
+  p95AbsDelta: number;
+  meanActiveCoherence: number;
+  isIdentical: boolean;
+  dominantElementIndex: number;
+  dominantTensorId: string;
+}
+
+export interface TemporalElementView {
+  globalIndex: number;
+  tensorId: string;
+  shortName: string;
+  row: number;
+  col: number;
+  valA: number;
+  valB: number;
+  interpolated: number;
+  delta: number;
+  absDelta: number;
+  signFlip: boolean;
+  crossingT: number;
+  coherence: number;
+  tensorRelDelta: number;
+  localConcentration: number;
+}
+
+export interface TemporalSliceData {
+  tensorId: string;
+  shortName: string;
+  rows: number;
+  cols: number;
+  valA: Float32Array;
+  valB: Float32Array;
+  current: Float32Array;
+  delta: Float32Array;
+  absDelta: Float32Array;
+  signFlip: Uint8Array;
+  crossingT: Float32Array;
+  coherence: Float32Array;
+  maxAbsVal: number;
+  maxAbsDelta: number;
+  rmsDelta: number;
+  signFlipCount: number;
+  peakDeltaRow: number;
+  peakDeltaCol: number;
+}
+
+export interface TemporalCheckpointPair {
+  readonly providerA: TensorCheckpointProvider;
+  readonly providerB: TensorCheckpointProvider;
+  readonly summary: TemporalSummary;
+  readonly valA: Float32Array;
+  readonly valB: Float32Array;
+  readonly delta: Float32Array;
+  readonly absDelta: Float32Array;
+  readonly signFlip: Uint8Array;
+  readonly crossingT: Float32Array;
+  readonly coherence: Float32Array;
+  readonly tensorRelDelta: Float32Array;
+  readonly localConcentration: Float32Array;
+  getTensorStats(tensorId: string): TemporalTensorStats | undefined;
+  getAllTensorStats(): readonly TemporalTensorStats[];
+  getTopChangedTensors(limit?: number): readonly TemporalTensorStats[];
+  getTopChangedElements(limit?: number): readonly TemporalElementView[];
+  getElementView(globalIndex: number, alpha: number): TemporalElementView;
+  getTemporalSlice(tensorId: string, alpha: number): TemporalSliceData;
+  runTemporalHealthCheck(): HealthCheckReport;
 }
 
 /**

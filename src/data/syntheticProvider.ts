@@ -27,6 +27,7 @@ const COMPONENT_META: Record<
   { group: ComponentGroup; shortSuffix: string; nominalStd: number }
 > = {
   embed_tokens: { group: 'embedding', shortSuffix: 'embed', nominalStd: 0.036 },
+  position_embedding: { group: 'embedding', shortSuffix: 'pos', nominalStd: 0.036 },
   input_layernorm: { group: 'layernorm', shortSuffix: 'in_ln', nominalStd: 0.24 },
   q_proj: { group: 'attention', shortSuffix: 'q', nominalStd: 0.032 },
   k_proj: { group: 'attention', shortSuffix: 'k', nominalStd: 0.034 },
@@ -36,6 +37,9 @@ const COMPONENT_META: Record<
   gate_proj: { group: 'mlp', shortSuffix: 'gate', nominalStd: 0.035 },
   up_proj: { group: 'mlp', shortSuffix: 'up', nominalStd: 0.034 },
   down_proj: { group: 'mlp', shortSuffix: 'down', nominalStd: 0.030 },
+  mlp_in: { group: 'mlp', shortSuffix: 'mlp0', nominalStd: 0.034 },
+  mlp_out: { group: 'mlp', shortSuffix: 'mlp2', nominalStd: 0.030 },
+  final_norm: { group: 'layernorm', shortSuffix: 'norm', nominalStd: 0.24 },
   lm_head: { group: 'embedding', shortSuffix: 'lm_head', nominalStd: 0.036 },
 };
 

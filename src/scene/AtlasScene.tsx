@@ -4,10 +4,10 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import gsap from 'gsap';
-import type { TensorCheckpointProvider } from '../data';
+import type { TemporalCheckpointPair } from '../data';
 import type { CameraPreset, LayoutMode, LayoutResult } from './layouts';
-import type { ShadeMode } from './shader';
-import { AtlasMesh } from './AtlasMesh';
+import type { DeformMode, ShadeMode } from './shader';
+import { AtlasMesh, type DeltaGainMode } from './AtlasMesh';
 
 export interface CameraTelemetry {
   distance: number;
@@ -24,15 +24,21 @@ export interface CameraFlightRequest {
 }
 
 export interface AtlasSceneProps {
-  provider: TensorCheckpointProvider;
+  pair: TemporalCheckpointPair;
   layout: LayoutMode;
   shadeMode: ShadeMode;
+  deformMode: DeformMode;
+  gainMode: DeltaGainMode;
+  alpha: number;
+  alphaRef: React.MutableRefObject<number>;
+  direction: 1 | -1;
   contours: number;
   selectedTileIndex: number;
   hoveredTileIndex: number | null;
   focusedLayer: number | null;
   expandedLayer: number | null;
   showLandmarkPins: boolean;
+  showDeltaVectors: boolean;
   cameraFlight: CameraFlightRequest | null;
   onSelectTile: (tileIndex: number) => void;
   onHoverTile: (tileIndex: number | null) => void;
@@ -67,7 +73,7 @@ const CameraRig: React.FC<CameraRigProps> = ({ flight, initialPreset, onTelemetr
     const ctrl = controlsRef.current;
     if (flightTweenRef.current) flightTweenRef.current.kill();
 
-    const dur = flight.duration ?? 1.15;
+    const dur = flight.duration ?? 1.05;
     const tl = gsap.timeline();
     tl.to(
       camera.position,
@@ -108,7 +114,7 @@ const CameraRig: React.FC<CameraRigProps> = ({ flight, initialPreset, onTelemetr
     }
 
     const now = state.clock.elapsedTime;
-    if (now - lastTelemetryRef.current < 0.12) return;
+    if (now - lastTelemetryRef.current < 0.14) return;
     lastTelemetryRef.current = now;
 
     const ctrl = controlsRef.current;
@@ -136,22 +142,28 @@ const CameraRig: React.FC<CameraRigProps> = ({ flight, initialPreset, onTelemetr
       rotateSpeed={0.72}
       zoomSpeed={0.95}
       panSpeed={0.85}
-      minDistance={3.2}
-      maxDistance={135}
+      minDistance={3.0}
+      maxDistance={125}
     />
   );
 };
 
 export const AtlasScene: React.FC<AtlasSceneProps> = ({
-  provider,
+  pair,
   layout,
   shadeMode,
+  deformMode,
+  gainMode,
+  alpha,
+  alphaRef,
+  direction,
   contours,
   selectedTileIndex,
   hoveredTileIndex,
   focusedLayer,
   expandedLayer,
   showLandmarkPins,
+  showDeltaVectors,
   cameraFlight,
   onSelectTile,
   onHoverTile,
@@ -160,8 +172,8 @@ export const AtlasScene: React.FC<AtlasSceneProps> = ({
   onCameraTelemetry,
 }) => {
   const initialPreset: CameraPreset = {
-    position: [26, 30, 44],
-    target: [2, 1.5, 6],
+    position: [0, 34, 42],
+    target: [0, 0, 1],
   };
 
   const handleCreated = useCallback(({ gl }: { gl: THREE.WebGLRenderer }) => {
@@ -181,26 +193,31 @@ export const AtlasScene: React.FC<AtlasSceneProps> = ({
         onCreated={handleCreated}
       >
         <color attach="background" args={['#070a0f']} />
-        <fog attach="fog" args={['#070a0f', 78, 175]} />
+        <fog attach="fog" args={['#070a0f', 82, 180]} />
 
-        {/* Subtle reference grid beneath wall/torus */}
         {(layout === 'wall' || layout === 'torus') && (
           <gridHelper
-            args={[110, 44, '#182433', '#0e1621']}
-            position={[0, layout === 'torus' ? -10.5 : -0.45, 0]}
+            args={[96, 48, '#172332', '#0d1520']}
+            position={[0, layout === 'torus' ? -10.2 : -1.35, 0]}
           />
         )}
 
         <AtlasMesh
-          provider={provider}
+          pair={pair}
           layout={layout}
           shadeMode={shadeMode}
+          deformMode={deformMode}
+          gainMode={gainMode}
+          alpha={alpha}
+          alphaRef={alphaRef}
+          direction={direction}
           contours={contours}
           selectedTileIndex={selectedTileIndex}
           hoveredTileIndex={hoveredTileIndex}
           focusedLayer={focusedLayer}
           expandedLayer={expandedLayer}
           showLandmarkPins={showLandmarkPins}
+          showDeltaVectors={showDeltaVectors}
           onSelectTile={onSelectTile}
           onHoverTile={onHoverTile}
           onLayoutComputed={onLayoutComputed}
