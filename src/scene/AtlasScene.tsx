@@ -40,6 +40,7 @@ export interface AtlasSceneProps {
   expandedLayer: number | null;
   showLandmarkPins: boolean;
   showDeltaVectors: boolean;
+  showGlimmer: boolean;
   cameraFlight: CameraFlightRequest | null;
   onSelectTile: (tileIndex: number) => void;
   onHoverTile: (tileIndex: number | null) => void;
@@ -51,10 +52,11 @@ export interface AtlasSceneProps {
 interface CameraRigProps {
   flight: CameraFlightRequest | null;
   initialPreset: CameraPreset;
+  focusTarget: React.MutableRefObject<THREE.Vector3>;
   onTelemetry: (t: CameraTelemetry) => void;
 }
 
-const CameraRig: React.FC<CameraRigProps> = ({ flight, initialPreset, onTelemetry }) => {
+const CameraRig: React.FC<CameraRigProps> = ({ flight, initialPreset, focusTarget, onTelemetry }) => {
   const { camera } = useThree();
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const flightTweenRef = useRef<gsap.core.Timeline | null>(null);
@@ -114,12 +116,14 @@ const CameraRig: React.FC<CameraRigProps> = ({ flight, initialPreset, onTelemetr
       f.time = 0;
     }
 
+    const ctrl = controlsRef.current;
+    if (ctrl) focusTarget.current.copy(ctrl.target);
+
     const now = state.clock.elapsedTime;
     if (now - lastTelemetryRef.current < 0.14) return;
     lastTelemetryRef.current = now;
 
-    const ctrl = controlsRef.current;
-    const tgt = ctrl ? ctrl.target : new THREE.Vector3(0, 0, 0);
+    const tgt = ctrl ? ctrl.target : focusTarget.current;
     const offset = camera.position.clone().sub(tgt);
     const distance = offset.length();
     const yawDeg = ((Math.atan2(offset.x, offset.z) * 180) / Math.PI + 360) % 360;
@@ -166,6 +170,7 @@ export const AtlasScene: React.FC<AtlasSceneProps> = ({
   expandedLayer,
   showLandmarkPins,
   showDeltaVectors,
+  showGlimmer,
   cameraFlight,
   onSelectTile,
   onHoverTile,
@@ -177,6 +182,7 @@ export const AtlasScene: React.FC<AtlasSceneProps> = ({
     position: [0, 34, 42],
     target: [0, 0, 1],
   };
+  const focusTargetRef = useRef(new THREE.Vector3(...initialPreset.target));
 
   const handleCreated = useCallback(({ gl }: { gl: THREE.WebGLRenderer }) => {
     gl.setClearColor(new THREE.Color('#070a0f'), 1);
@@ -204,6 +210,13 @@ export const AtlasScene: React.FC<AtlasSceneProps> = ({
           />
         )}
 
+        <CameraRig
+          flight={cameraFlight}
+          initialPreset={initialPreset}
+          focusTarget={focusTargetRef}
+          onTelemetry={onCameraTelemetry}
+        />
+
         <AtlasMesh
           pair={pair}
           layoutSourceKey={layoutSourceKey}
@@ -221,17 +234,14 @@ export const AtlasScene: React.FC<AtlasSceneProps> = ({
           expandedLayer={expandedLayer}
           showLandmarkPins={showLandmarkPins}
           showDeltaVectors={showDeltaVectors}
+          showGlimmer={showGlimmer}
+          focusTarget={focusTargetRef}
           onSelectTile={onSelectTile}
           onHoverTile={onHoverTile}
           onLayoutComputed={onLayoutComputed}
           onMorphProgress={onMorphProgress}
         />
 
-        <CameraRig
-          flight={cameraFlight}
-          initialPreset={initialPreset}
-          onTelemetry={onCameraTelemetry}
-        />
       </Canvas>
     </div>
   );

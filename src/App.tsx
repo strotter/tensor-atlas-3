@@ -134,6 +134,7 @@ export const App: React.FC = () => {
   const [expandedLayer, setExpandedLayer] = useState<number | null>(null);
   const [showLandmarkPins, setShowLandmarkPins] = useState<boolean>(true);
   const [showDeltaVectors, setShowDeltaVectors] = useState<boolean>(false);
+  const [showGlimmer, setShowGlimmer] = useState<boolean>(false);
   const [drawersOpen, setDrawersOpen] = useState<boolean>(true);
   const [showHelp, setShowHelp] = useState<boolean>(false);
 
@@ -584,6 +585,12 @@ export const App: React.FC = () => {
             parsed.value === 'toggle' ? !prev : parsed.value === 'on'
           );
           break;
+        case 'glimmer': {
+          const next = parsed.value === 'toggle' ? !showGlimmer : parsed.value === 'on';
+          setShowGlimmer(next);
+          setStatus({ message: `Glimmer ${next ? 'awakened' : 'dismissed'}`, kind: 'info' });
+          break;
+        }
         case 'drawer':
           setDrawersOpen((prev) =>
             parsed.value === 'toggle' ? !prev : parsed.value === 'open'
@@ -608,6 +615,7 @@ export const App: React.FC = () => {
       layout,
       provider.metadata.numLayers,
       setAlphaImmediate,
+      showGlimmer,
       switchLayout,
       tensorStats,
       zoomToLayer,
@@ -748,6 +756,7 @@ export const App: React.FC = () => {
         telemetry={telemetry}
         showLandmarkPins={showLandmarkPins}
         showDeltaVectors={showDeltaVectors}
+        showGlimmer={showGlimmer}
         drawersOpen={drawersOpen}
         expandedLayer={expandedLayer}
         onSelectSource={handleSelectSource}
@@ -766,6 +775,7 @@ export const App: React.FC = () => {
         onCycleContours={cycleContours}
         onTogglePins={() => setShowLandmarkPins((v) => !v)}
         onToggleVectors={() => setShowDeltaVectors((v) => !v)}
+        onToggleGlimmer={() => setShowGlimmer((v) => !v)}
         onToggleDrawers={() => setDrawersOpen((v) => !v)}
         onResetView={handleResetView}
       />
@@ -788,6 +798,7 @@ export const App: React.FC = () => {
           expandedLayer={expandedLayer}
           showLandmarkPins={showLandmarkPins && activeTab === 'model'}
           showDeltaVectors={showDeltaVectors}
+          showGlimmer={showGlimmer}
           cameraFlight={cameraFlight}
           onSelectTile={handleSelectTile}
           onHoverTile={setHoveredTileIndex}
