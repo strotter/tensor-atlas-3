@@ -43,7 +43,12 @@ import {
   MlpPlanetControls,
   MlpPlanetScene,
   PLANETARY_VISUAL_PRESETS,
+  PLANETARY_CAPTURE_SHOTS,
+  CinematicCapturePanel,
   type AltitudeStopId,
+  type PlanetaryCaptureShotId,
+  type CaptureWidth,
+  type PlanetaryCaptureBridge,
   type MlpProbeSelection,
   type PlanetaryTelemetry,
   type PlanetaryVisualConfig,
@@ -52,6 +57,30 @@ import {
 const CONTOUR_PRESETS = [10, 20, 5, 0];
 const GAIN_PRESETS: DeltaGainMode[] = ['auto', '1x', '3x'];
 const SPEED_PRESETS = [0.5, 1, 2];
+
+function captureTimestamp(): string {
+  return new Date().toISOString().replace(/[:.]/g, '-');
+}
+
+function cameraForPlanetProgress(progress: number): { position: [number, number, number]; target: [number, number, number] } {
+  const scaled = Math.max(0, Math.min(1, progress)) * (ALTITUDE_STOPS.length - 1);
+  const startIndex = Math.min(ALTITUDE_STOPS.length - 2, Math.floor(scaled));
+  const blend = scaled - startIndex;
+  const start = ALTITUDE_STOPS[startIndex];
+  const end = ALTITUDE_STOPS[startIndex + 1];
+  return {
+    position: start.cameraPosition.map((value, index) => value + (end.cameraPosition[index] - value) * blend) as [number, number, number],
+    target: start.cameraTarget.map((value, index) => value + (end.cameraTarget[index] - value) * blend) as [number, number, number],
+  };
+}
+
+function cameraProgressForCaptureShot(shotId: PlanetaryCaptureShotId): number {
+  const stopIndex = ALTITUDE_STOPS.findIndex((stop) => stop.id === shotId);
+  if (stopIndex >= 0) return stopIndex / (ALTITUDE_STOPS.length - 1);
+  if (shotId === 'highways') return 0.68;
+  if (shotId === 'weight-crystal') return 0.96;
+  return 0.57;
+}
 
 function computeCameraForLayer(
   mode: LayoutMode,
@@ -163,6 +192,20 @@ export const App: React.FC = () => {
   const [showGlimmer, setShowGlimmer] = useState<boolean>(false);
   const [drawersOpen, setDrawersOpen] = useState<boolean>(true);
   const [showHelp, setShowHelp] = useState<boolean>(false);
+  const [cinematicMode, setCinematicMode] = useState(false);
+  const [captureControlsVisible, setCaptureControlsVisible] = useState(true);
+  const [captureResolution, setCaptureResolution] = useState<CaptureWidth>(1920);
+  const [captureShotDuration, setCaptureShotDuration] = useState(8);
+  const [captureBpm, setCaptureBpm] = useState(120);
+  const [animationRate, setAnimationRate] = useState(1);
+  const [cameraApproachProgress, setCameraApproachProgress] = useState(0);
+  const [selectedCaptureShot, setSelectedCaptureShot] = useState<PlanetaryCaptureShotId>('universe');
+  const [cinematicPathActive, setCinematicPathActive] = useState(false);
+  const [cinematicFlightCancelToken, setCinematicFlightCancelToken] = useState(0);
+  const [isRecording, setIsRecording] = useState(false);
+  const [captureError, setCaptureError] = useState('');
+  const captureBridgeRef = useRef<PlanetaryCaptureBridge | null>(null);
+  const cinematicPathRunRef = useRef(0);
 
   const [morphProgress, setMorphProgress] = useState<number>(1.0);
   const [telemetry, setTelemetry] = useState<CameraTelemetry>({
@@ -288,7 +331,7 @@ export const App: React.FC = () => {
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
 
-      const rate = 0.38 * speed; // ~2.6s per full A->B sweep at 1x
+      const rate = cinematicMode ? 1 / captureShotDuration : 0.38 * speed;
       let next = alphaRef.current + directionRef.current * rate * dt;
 
       if (playbackMode === 'forward') {
@@ -329,7 +372,7 @@ export const App: React.FC = () => {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [playbackMode, speed]);
+  }, [captureShotDuration, cinematicMode, playbackMode, speed]);
 
   const flyCamera = useCallback(
     (position: [number, number, number], target: [number, number, number], duration = 1.05) => {
@@ -514,6 +557,154 @@ export const App: React.FC = () => {
     if (representation !== 'mlp-planet') return null;
     return computeMlpSnapshot(pair, planetBlockIndex, alpha, planetProbe);
   }, [representation, pair, planetBlockIndex, alpha, planetProbe]);
+
+  const registerCaptureBridge = useCallback((bridge: PlanetaryCaptureBridge) => {
+    captureBridgeRef.current = bridge;
+  }, []);
+
+  const enterCinematicMode = useCallback(() => {
+    const celestial = PLANETARY_VISUAL_PRESETS.find((preset) => preset.id === 'celestial-atlas');
+    if (celestial) {
+      setPlanetConfig((prev) => ({
+        ...prev,
+        ...celestial.config,
+        approachMode: 'camera',
+      }));
+    }
+    setRepresentation('mlp-planet');
+    setPlanetBlockIndex(0);
+    const blockZeroMlp = tensorStats.find((stat) => stat.layerIndex === 0 && stat.component === 'mlp_in' && !stat.isBias);
+    if (blockZeroMlp) setSelectedTileIndex(blockZeroMlp.dominantElementIndex);
+    setActiveTab('model');
+    setShowGlimmer(false);
+    setSelectedCaptureShot('universe');
+    setCameraApproachProgress(0);
+    setCaptureControlsVisible(true);
+    setCaptureError('');
+    setPlaybackMode('paused');
+    setCinematicMode(true);
+    flyCamera(ALTITUDE_STOPS[0].cameraPosition, ALTITUDE_STOPS[0].cameraTarget, 1.25);
+  }, [flyCamera, tensorStats]);
+
+  const goToCaptureShot = useCallback(
+    (shotId: PlanetaryCaptureShotId) => {
+      cinematicPathRunRef.current += 1;
+      setCinematicPathActive(false);
+      const shot = PLANETARY_CAPTURE_SHOTS.find((candidate) => candidate.id === shotId);
+      if (!shot) return;
+      setSelectedCaptureShot(shotId);
+      setCameraApproachProgress(cameraProgressForCaptureShot(shotId));
+      setPlanetConfig((prev) => ({ ...prev, approachMode: 'camera' }));
+      setShowGlimmer(shotId === 'glimmer');
+      if (shotId === 'weight-crystal' && planetSnapshot?.edges.length) {
+        const representative = planetSnapshot.edges.reduce((best, edge) =>
+          edge.activationRelevance > best.activationRelevance ? edge : best
+        );
+        setSelectedTileIndex(representative.globalIndex);
+      }
+      flyCamera(shot.cameraPosition, shot.cameraTarget, captureShotDuration);
+    },
+    [captureShotDuration, flyCamera, planetSnapshot]
+  );
+
+  const runCinematicPath = useCallback(
+    (direction: 1 | -1) => {
+      const runId = ++cinematicPathRunRef.current;
+      const stops = direction === 1 ? ALTITUDE_STOPS : [...ALTITUDE_STOPS].reverse();
+      setCinematicPathActive(true);
+      setPlanetConfig((prev) => ({ ...prev, approachMode: 'camera' }));
+      setShowGlimmer(false);
+      const run = async () => {
+        for (const stop of stops) {
+          if (cinematicPathRunRef.current !== runId) break;
+          setSelectedCaptureShot(stop.id);
+          const stopIndex = ALTITUDE_STOPS.findIndex((candidate) => candidate.id === stop.id);
+          setCameraApproachProgress(stopIndex / (ALTITUDE_STOPS.length - 1));
+          flyCamera(stop.cameraPosition, stop.cameraTarget, captureShotDuration);
+          await new Promise((resolve) => window.setTimeout(resolve, captureShotDuration * 1000));
+        }
+        if (cinematicPathRunRef.current === runId) setCinematicPathActive(false);
+      };
+      void run();
+    },
+    [captureShotDuration, flyCamera]
+  );
+
+  const moveCameraAlongPath = useCallback(
+    (progress: number) => {
+      const clamped = Math.max(0, Math.min(1, progress));
+      const camera = cameraForPlanetProgress(clamped);
+      cinematicPathRunRef.current += 1;
+      setCinematicPathActive(false);
+      setCameraApproachProgress(clamped);
+      const nearestStop = Math.round(clamped * (ALTITUDE_STOPS.length - 1));
+      setSelectedCaptureShot(ALTITUDE_STOPS[nearestStop].id);
+      setPlanetConfig((prev) => ({ ...prev, approachMode: 'camera' }));
+      flyCamera(camera.position, camera.target, 0.18);
+    },
+    [flyCamera]
+  );
+
+  const stopCinematicPath = useCallback(() => {
+    cinematicPathRunRef.current += 1;
+    setCinematicPathActive(false);
+    setCinematicFlightCancelToken((token) => token + 1);
+  }, []);
+
+  const captureFileStem = useCallback(
+    () => `tensor-atlas-B${planetBlockIndex}-${selectedCaptureShot}-alpha-${alpha.toFixed(2)}-${captureShotDuration}s-${captureBpm}bpm-${captureTimestamp()}`,
+    [alpha, captureBpm, captureShotDuration, planetBlockIndex, selectedCaptureShot]
+  );
+
+  const captureReferenceFrame = useCallback(async () => {
+    try {
+      setCaptureError('');
+      if (!captureBridgeRef.current) throw new Error('The MLP Planet renderer is still starting.');
+      await captureBridgeRef.current.captureFrame(captureResolution, `${captureFileStem()}-${captureResolution}.png`);
+    } catch (error) {
+      setCaptureError(error instanceof Error ? error.message : String(error));
+    }
+  }, [captureFileStem, captureResolution]);
+
+  const toggleNativeRecording = useCallback(async () => {
+    try {
+      setCaptureError('');
+      if (isRecording) {
+        captureBridgeRef.current?.stopRecording();
+        setIsRecording(false);
+        return;
+      }
+      if (!captureBridgeRef.current) throw new Error('The MLP Planet renderer is still starting.');
+      await captureBridgeRef.current.startRecording(
+        captureResolution,
+        60,
+        `${captureFileStem()}-60fps-${captureResolution}.webm`
+      );
+      setIsRecording(true);
+    } catch (error) {
+      setCaptureError(error instanceof Error ? error.message : String(error));
+    }
+  }, [captureFileStem, captureResolution, isRecording]);
+
+  const exitCinematicMode = useCallback(() => {
+    stopCinematicPath();
+    if (isRecording) {
+      captureBridgeRef.current?.stopRecording();
+      setIsRecording(false);
+    }
+    setPlaybackMode('paused');
+    setCinematicMode(false);
+    setCaptureControlsVisible(true);
+    if (document.fullscreenElement) void document.exitFullscreen();
+  }, [isRecording, stopCinematicPath]);
+
+  const enterBrowserFullscreen = useCallback(async () => {
+    try {
+      if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+    } catch (error) {
+      setCaptureError(error instanceof Error ? error.message : String(error));
+    }
+  }, []);
 
   const zoomToLayer = useCallback(
     (layerIdx: number, preferSpineExpand = false) => {
@@ -766,8 +957,16 @@ export const App: React.FC = () => {
 
       switch (e.key) {
         case 'Escape':
+          if (cinematicMode) {
+            exitCinematicMode();
+            break;
+          }
           if (showHelp) setShowHelp(false);
           else if (activeTab !== 'model') setActiveTab('model');
+          break;
+        case 'h':
+        case 'H':
+          if (cinematicMode) setCaptureControlsVisible((visible) => !visible);
           break;
         case 'a':
           handleJumpEndpoint('A');
@@ -834,7 +1033,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab, handleJumpEndpoint, handleResetView, handleSelectRepresentation, representation, setAlphaImmediate, showHelp, switchLayout]);
+  }, [activeTab, captureControlsVisible, cinematicMode, exitCinematicMode, handleJumpEndpoint, handleResetView, handleSelectRepresentation, representation, setAlphaImmediate, showHelp, switchLayout]);
 
   const selectedTile = allTiles[selectedTileIndex] ?? allTiles[0];
 
@@ -866,7 +1065,7 @@ export const App: React.FC = () => {
   const shadeMeta = SHADE_MODE_META[shadeMode];
 
   return (
-    <div className="workbench">
+    <div className={`workbench ${cinematicMode ? 'workbench--cinematic' : ''} ${cinematicMode && !captureControlsVisible ? 'workbench--cinematic-clean' : ''}`}>
       <TopBar
         sourceMode={sourceMode}
         recordedLoading={recordedLoading}
@@ -918,7 +1117,11 @@ export const App: React.FC = () => {
             <MlpPlanetScene
               snapshot={planetSnapshot}
               config={planetConfig}
-              showLandmarkPins={showLandmarkPins && activeTab === 'model'}
+              showLandmarkPins={showLandmarkPins && activeTab === 'model' && !cinematicMode}
+              showGlimmer={showGlimmer}
+              hideTooltips={cinematicMode}
+              animationRate={animationRate}
+              cancelFlightToken={cinematicFlightCancelToken}
               cameraFlight={cameraFlight}
               selectedTileIndex={selectedTile.globalIndex}
               onSelectElement={(globalIndex, statusText) => {
@@ -931,8 +1134,9 @@ export const App: React.FC = () => {
               }}
               onSwitchBlock={handleSwitchPlanetBlock}
               onTelemetry={setPlanetTelemetry}
+              onCaptureBridgeReady={registerCaptureBridge}
             />
-            {activeTab === 'model' && (
+            {activeTab === 'model' && !cinematicMode && (
               <MlpPlanetControls
                 snapshot={planetSnapshot}
                 config={planetConfig}
@@ -943,6 +1147,7 @@ export const App: React.FC = () => {
                 onChangeProbe={setPlanetProbe}
                 onSwitchBlock={handleSwitchPlanetBlock}
                 onFlyToAltitude={flyPlanetAltitude}
+                onEnterCinematic={enterCinematicMode}
               />
             )}
           </>
@@ -975,7 +1180,7 @@ export const App: React.FC = () => {
         )}
 
         {/* Floating Temporal Transport & Scrubber Dock */}
-        {activeTab === 'model' && (
+        {activeTab === 'model' && !cinematicMode && (
           <TemporalDock
             sourceMode={sourceMode}
             availableSteps={recordedMetadata?.parameter_steps ?? []}
@@ -998,6 +1203,43 @@ export const App: React.FC = () => {
             onCycleSpeed={cycleSpeed}
             onChangeSteps={handleChangeSteps}
             onAdvanceSequenceWindow={handleAdvanceSequenceWindow}
+          />
+        )}
+
+        {cinematicMode && (
+          <CinematicCapturePanel
+            resolution={captureResolution}
+            shotDuration={captureShotDuration}
+            bpm={captureBpm}
+            animationRate={animationRate}
+            approach={cameraApproachProgress}
+            alpha={alpha}
+            playbackMode={playbackMode}
+            selectedShot={selectedCaptureShot}
+            showGlimmer={showGlimmer}
+            recording={isRecording}
+            controlsVisible={captureControlsVisible}
+            pathActive={cinematicPathActive}
+            errorMessage={captureError}
+            onResolutionChange={setCaptureResolution}
+            onShotDurationChange={setCaptureShotDuration}
+            onBpmChange={setCaptureBpm}
+            onAnimationRateChange={setAnimationRate}
+            onApproachChange={moveCameraAlongPath}
+            onAlphaChange={(value) => {
+              setPlaybackMode('paused');
+              setAlphaImmediate(value);
+            }}
+            onSetPlayback={setPlaybackMode}
+            onGoToShot={goToCaptureShot}
+            onRunPath={runCinematicPath}
+            onStopPath={stopCinematicPath}
+            onCaptureFrame={captureReferenceFrame}
+            onToggleRecording={toggleNativeRecording}
+            onToggleGlimmer={() => setShowGlimmer((visible) => !visible)}
+            onToggleControls={() => setCaptureControlsVisible((visible) => !visible)}
+            onFullscreen={enterBrowserFullscreen}
+            onExit={exitCinematicMode}
           />
         )}
 
@@ -1031,7 +1273,7 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        <BufferOverlays
+        {!cinematicMode && <BufferOverlays
           activeTab={activeTab}
           representation={representation}
           shadeMode={shadeMode}
@@ -1049,7 +1291,7 @@ export const App: React.FC = () => {
           onCloseHelp={() => setShowHelp(false)}
           onSelectShade={(m) => setShadeMode(m)}
           onJumpToElement={handleJumpToElement}
-        />
+        />}
       </main>
 
       {drawersOpen && (

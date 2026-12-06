@@ -1958,3 +1958,289 @@ input {
   border-color: rgba(47, 214, 138, 0.42);
   color: #8bf0bf;
 }
+
+/* ==========================================================================
+   FULLSCREEN MLP PLANET CINEMATIC CAPTURE
+   ========================================================================== */
+.planet-cinematic-btn {
+  padding: 2px 5px;
+  border: 1px solid rgba(56, 226, 255, 0.55);
+  background: rgba(56, 226, 255, 0.12);
+  color: #b9f5ff;
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+
+.planet-cinematic-btn:hover {
+  background: rgba(56, 226, 255, 0.24);
+}
+
+.workbench--cinematic {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+}
+
+.workbench--cinematic .topbar,
+.workbench--cinematic .bottom-drawers,
+.workbench--cinematic .command-line {
+  display: none !important;
+}
+
+.workbench--cinematic .viewport-stage {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+}
+
+.workbench--cinematic .atlas-canvas-wrap,
+.workbench--cinematic .atlas-canvas-wrap canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.workbench--cinematic-clean,
+.workbench--cinematic-clean * {
+  cursor: none !important;
+}
+
+.cinematic-capture-panel {
+  position: absolute;
+  z-index: 60;
+  top: 14px;
+  left: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(370px, calc(100vw - 28px));
+  max-height: calc(100dvh - 28px);
+  overflow-y: auto;
+  padding: 12px;
+  border: 1px solid rgba(72, 165, 207, 0.48);
+  background: rgba(4, 9, 17, 0.88);
+  box-shadow: 0 12px 42px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(16px);
+  scrollbar-width: thin;
+  scrollbar-color: #284863 transparent;
+}
+
+.cinematic-capture-header,
+.cinematic-button-row,
+.cinematic-capture-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cinematic-capture-header {
+  justify-content: space-between;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(89, 129, 165, 0.32);
+}
+
+.cinematic-capture-header strong {
+  color: #e6f7ff;
+  font-size: 12px;
+}
+
+.cinematic-capture-eyebrow,
+.cinematic-section-label {
+  margin-bottom: 4px;
+  color: #68cde5;
+  font-size: 8px;
+  letter-spacing: 0.14em;
+}
+
+.cinematic-close-btn {
+  width: 24px;
+  height: 24px;
+  border: 1px solid rgba(165, 194, 220, 0.32);
+  background: rgba(255, 255, 255, 0.04);
+  color: #b7cad8;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.cinematic-capture-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid rgba(89, 129, 165, 0.22);
+}
+
+.cinematic-shot-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.cinematic-shot-btn,
+.cinematic-action-btn,
+.cinematic-save-btn,
+.cinematic-record-btn {
+  min-height: 25px;
+  padding: 4px 6px;
+  border: 1px solid rgba(90, 127, 158, 0.44);
+  background: rgba(28, 43, 60, 0.72);
+  color: #b9cbda;
+  font-size: 8.5px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.cinematic-shot-btn {
+  text-align: left;
+}
+
+.cinematic-shot-btn:hover,
+.cinematic-action-btn:hover {
+  border-color: rgba(56, 226, 255, 0.7);
+  color: #e7faff;
+}
+
+.cinematic-shot-btn--active {
+  border-color: #38e2ff;
+  background: rgba(56, 226, 255, 0.16);
+  color: #d8faff;
+}
+
+.cinematic-action-btn {
+  flex: 1 1 auto;
+  white-space: nowrap;
+}
+
+.cinematic-control-grid {
+  gap: 9px;
+}
+
+.cinematic-range-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: #9fb3c3;
+  font-size: 9px;
+}
+
+.cinematic-range-label span {
+  display: flex;
+  justify-content: space-between;
+}
+
+.cinematic-range-label b {
+  color: #e5f6ff;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+.cinematic-range-label input[type='range'] {
+  width: 100%;
+  accent-color: #38e2ff;
+}
+
+.cinematic-playback-row .cinematic-action-btn {
+  font-size: 7.5px;
+}
+
+.cinematic-timing-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  align-items: end;
+}
+
+.cinematic-timing-row label,
+.cinematic-select-label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: #9fb3c3;
+  font-size: 8px;
+}
+
+.cinematic-timing-row input,
+.cinematic-select-label select {
+  min-width: 0;
+  height: 25px;
+  padding: 2px 5px;
+  border: 1px solid rgba(90, 127, 158, 0.44);
+  background: #101b28;
+  color: #deedf8;
+  font-size: 9px;
+}
+
+.cinematic-beat-readout {
+  padding-bottom: 5px;
+  color: #f5b342;
+  font-size: 8px;
+  white-space: nowrap;
+}
+
+.cinematic-select-label {
+  flex: 1 1 auto;
+}
+
+.cinematic-save-btn {
+  flex: 1;
+  border-color: rgba(56, 226, 255, 0.75);
+  background: rgba(56, 226, 255, 0.16);
+  color: #c8f8ff;
+}
+
+.cinematic-record-btn {
+  flex: 1;
+  border-color: rgba(250, 100, 117, 0.62);
+  color: #ffc0c6;
+}
+
+.cinematic-record-btn--active {
+  background: rgba(250, 56, 88, 0.26);
+  color: #fff;
+  animation: cinematic-record-pulse 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes cinematic-record-pulse {
+  to { box-shadow: 0 0 10px rgba(255, 56, 88, 0.55); }
+}
+
+.cinematic-action-btn:disabled,
+.cinematic-save-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.cinematic-capture-footnote,
+.cinematic-capture-footer span {
+  color: #7890a5;
+  font-size: 7.5px;
+  line-height: 1.4;
+}
+
+.cinematic-capture-footer {
+  flex-wrap: wrap;
+}
+
+.cinematic-capture-footer span {
+  flex-basis: 100%;
+}
+
+.cinematic-error {
+  color: #ff9da7;
+  font-size: 9px;
+}
+
+@media (max-height: 620px) {
+  .cinematic-capture-panel {
+    gap: 6px;
+    padding: 8px;
+  }
+  .cinematic-capture-section {
+    gap: 4px;
+    padding-bottom: 6px;
+  }
+}

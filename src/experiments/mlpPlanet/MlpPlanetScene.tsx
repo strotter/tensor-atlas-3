@@ -37,6 +37,10 @@ import {
   WEIGHT_SHARD_FRAGMENT,
   WEIGHT_SHARD_VERTEX,
 } from './planetaryShaders';
+import {
+  PlanetaryCaptureBridgeNode,
+  type PlanetaryCaptureBridge,
+} from './PlanetaryCaptureBridge';
 
 export interface PlanetaryTelemetry extends CameraTelemetry {
   approach: number;
@@ -53,11 +57,16 @@ export interface MlpPlanetSceneProps {
   snapshot: MlpComputationSnapshot;
   config: PlanetaryVisualConfig;
   showLandmarkPins: boolean;
+  showGlimmer?: boolean;
+  hideTooltips?: boolean;
+  animationRate?: number;
+  cancelFlightToken?: number;
   cameraFlight: CameraFlightRequest | null;
   selectedTileIndex: number;
   onSelectElement: (globalIndex: number, statusText?: string) => void;
   onSwitchBlock: (blockIndex: number) => void;
   onTelemetry: (telemetry: PlanetaryTelemetry) => void;
+  onCaptureBridgeReady?: (bridge: PlanetaryCaptureBridge) => void;
 }
 
 const FILAMENT_SEGMENTS = 8;
@@ -112,7 +121,8 @@ function getUniversePosition(body: UniverseBodyData, targetBlock: number): [numb
 const CosmicBackdrop: React.FC<{
   config: PlanetaryVisualConfig;
   blendRef: React.MutableRefObject<TransitionBlendState>;
-}> = ({ config, blendRef }) => {
+  animationRate: number;
+}> = ({ config, blendRef, animationRate }) => {
   const theme = PLANETARY_THEMES[config.shaderTheme];
 
   const skyMaterial = useMemo(
@@ -171,10 +181,10 @@ const CosmicBackdrop: React.FC<{
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
-    skyMaterial.uniforms.uTime.value += dt * Math.max(0.15, config.motionScale);
+    skyMaterial.uniforms.uTime.value += dt * animationRate;
     skyMaterial.uniforms.uApproach.value = blendRef.current.approach;
     if (starsRef.current) {
-      starsRef.current.rotation.y += dt * 0.006 * config.motionScale;
+      starsRef.current.rotation.y += dt * 0.006 * config.motionScale * animationRate;
     }
   });
 
@@ -205,10 +215,11 @@ const TensorUniverseSystem: React.FC<{
   snapshot: MlpComputationSnapshot;
   config: PlanetaryVisualConfig;
   showLandmarkPins: boolean;
+  animationRate: number;
   blendRef: React.MutableRefObject<TransitionBlendState>;
   onSwitchBlock: (blockIndex: number) => void;
   onSelectElement: (globalIndex: number, statusText?: string) => void;
-}> = ({ snapshot, config, showLandmarkPins, blendRef, onSwitchBlock, onSelectElement }) => {
+}> = ({ snapshot, config, showLandmarkPins, animationRate, blendRef, onSwitchBlock, onSelectElement }) => {
   const theme = PLANETARY_THEMES[config.shaderTheme];
   const groupRef = useRef<THREE.Group>(null);
   const conduitMatRef = useRef<THREE.LineBasicMaterial>(null);
@@ -253,7 +264,7 @@ const TensorUniverseSystem: React.FC<{
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
-    clockRef.current += dt * Math.max(0.1, config.motionScale);
+    clockRef.current += dt * Math.max(0, config.motionScale) * animationRate;
     const uOp = blendRef.current.universeOpacity;
 
     if (conduitMatRef.current) {
@@ -528,6 +539,56 @@ const DimensionalRings: React.FC<{
   );
 };
 
+/** Small optional faceted guide that gives planetary reference frames a stable scale cue. */
+const PlanetGlimmer: React.FC<{ animationRate: number }> = ({ animationRate }) => {
+  const rootRef = useRef<THREE.Group>(null);
+  const ringRef = useRef<THREE.Mesh>(null);
+  const moteARef = useRef<THREE.Mesh>(null);
+  const moteBRef = useRef<THREE.Mesh>(null);
+  const animationTimeRef = useRef(0);
+
+  useFrame((_, delta) => {
+    animationTimeRef.current += Math.min(delta, 0.05) * animationRate;
+    const t = animationTimeRef.current;
+    if (rootRef.current) {
+      rootRef.current.position.set(2.1, 7.1 + Math.sin(t * 0.8) * 0.12, 0.5);
+      rootRef.current.rotation.y = Math.sin(t * 0.55) * 0.16;
+    }
+    if (ringRef.current) ringRef.current.rotation.z = -0.34 + Math.sin(t * 0.42) * 0.08;
+    if (moteARef.current) {
+      moteARef.current.position.set(Math.cos(t * 0.9) * 0.68, Math.sin(t * 0.9) * 0.18, 0.12);
+    }
+    if (moteBRef.current) {
+      moteBRef.current.position.set(Math.cos(t * 0.9 + Math.PI) * 0.68, Math.sin(t * 0.9 + Math.PI) * 0.18, -0.12);
+    }
+  });
+
+  return (
+    <group ref={rootRef}>
+      <mesh>
+        <icosahedronGeometry args={[0.34, 1]} />
+        <meshBasicMaterial color="#54e9ff" wireframe transparent opacity={0.72} />
+      </mesh>
+      <mesh scale={0.53}>
+        <icosahedronGeometry args={[0.34, 1]} />
+        <meshBasicMaterial color="#a6f8ff" transparent opacity={0.8} />
+      </mesh>
+      <mesh ref={ringRef} rotation={[Math.PI / 2.5, 0.25, -0.34]}>
+        <torusGeometry args={[0.49, 0.012, 6, 48]} />
+        <meshBasicMaterial color="#f5b342" transparent opacity={0.88} />
+      </mesh>
+      <mesh ref={moteARef}>
+        <sphereGeometry args={[0.065, 10, 8]} />
+        <meshBasicMaterial color="#38e2ff" />
+      </mesh>
+      <mesh ref={moteBRef}>
+        <sphereGeometry args={[0.045, 10, 8]} />
+        <meshBasicMaterial color="#f5b342" />
+      </mesh>
+    </group>
+  );
+};
+
 // ============================================================================
 // 4. TARGET MLP PLANET CORE SYSTEM (CRUST + ATMO + 3 SHELLS + 4096 FILAMENTS + 4096 WEIGHTS)
 // ============================================================================
@@ -535,10 +596,13 @@ const MlpPlanetCoreSystem: React.FC<{
   snapshot: MlpComputationSnapshot;
   config: PlanetaryVisualConfig;
   showLandmarkPins: boolean;
+  showGlimmer: boolean;
+  hideTooltips: boolean;
+  animationRate: number;
   selectedTileIndex: number;
   blendRef: React.MutableRefObject<TransitionBlendState>;
   onSelectElement: (globalIndex: number, statusText?: string) => void;
-}> = ({ snapshot, config, showLandmarkPins, selectedTileIndex, blendRef, onSelectElement }) => {
+}> = ({ snapshot, config, showLandmarkPins, showGlimmer, hideTooltips, animationRate, selectedTileIndex, blendRef, onSelectElement }) => {
   const theme = PLANETARY_THEMES[config.shaderTheme];
 
   const [hoveredEntity, setHoveredEntity] = useState<FocusedEntity | null>(null);
@@ -1158,17 +1222,18 @@ const MlpPlanetCoreSystem: React.FC<{
     const dt = Math.min(delta, 0.05);
     const blend = blendRef.current;
     const ms = config.motionScale;
+    const animationDt = dt * animationRate;
 
     // Update all GPU shader uniforms directly (zero React re-renders!)
-    crustMaterial.uniforms.uTime.value += dt;
+    crustMaterial.uniforms.uTime.value += animationDt;
     crustMaterial.uniforms.uDissolve.value = blend.crustDissolve;
     crustMaterial.uniforms.uOpacity.value = blend.crustOpacity;
     crustMaterial.depthWrite = blend.crustDissolve < 0.05 && blend.crustOpacity > 0.98;
 
-    atmoMaterial.uniforms.uTime.value += dt;
+    atmoMaterial.uniforms.uTime.value += animationDt;
     atmoMaterial.uniforms.uIntensity.value = blend.atmosphereIntensity;
 
-    nodeMaterial.uniforms.uTime.value += dt;
+    nodeMaterial.uniforms.uTime.value += animationDt;
     nodeMaterial.uniforms.uReveal.value = blend.shellReveal;
     nodeMaterial.depthWrite = blend.shellReveal > 0.72;
 
@@ -1184,15 +1249,15 @@ const MlpPlanetCoreSystem: React.FC<{
       }
     }
 
-    filamentMaterial.uniforms.uTime.value += dt;
+    filamentMaterial.uniforms.uTime.value += animationDt;
     filamentMaterial.uniforms.uRadialScale.value = blend.radialScale;
     filamentMaterial.uniforms.uFilamentReveal.value = blend.filamentReveal;
     filamentMaterial.uniforms.uRelevanceCutoff.value = blend.effectiveRelevanceCutoff;
 
-    coreMaterial.uniforms.uTime.value += dt;
+    coreMaterial.uniforms.uTime.value += animationDt;
     coreMaterial.uniforms.uIntensity.value = blend.coreIntensity;
 
-    shardMaterial.uniforms.uTime.value += dt;
+    shardMaterial.uniforms.uTime.value += animationDt;
     shardMaterial.uniforms.uReveal.value = blend.weightCrystalReveal;
     shardMaterial.uniforms.uRelevanceCutoff.value = blend.effectiveRelevanceCutoff;
     shardMaterial.uniforms.uRadialScale.value = blend.radialScale;
@@ -1200,7 +1265,7 @@ const MlpPlanetCoreSystem: React.FC<{
     // Gentle planetary precession (slows down smoothly as observer approaches closely for effortless clicking)
     if (planetGroupRef.current) {
       const rotRate = 0.065 * ms * (1.0 - blend.approach * 0.78);
-      planetGroupRef.current.rotation.y += dt * rotRate;
+      planetGroupRef.current.rotation.y += animationDt * rotRate;
     }
 
     // Smoothly morph node coordinates when switching topologies & scale by radialScale
@@ -1426,6 +1491,8 @@ const MlpPlanetCoreSystem: React.FC<{
         <sphereGeometry args={[7.05, 48, 32]} />
       </mesh>
 
+      {showGlimmer && <PlanetGlimmer animationRate={animationRate} />}
+
       {/* Dimensional Astrolabe Telemetry Rings */}
       <DimensionalRings config={config} blendRef={blendRef} />
 
@@ -1558,7 +1625,7 @@ const MlpPlanetCoreSystem: React.FC<{
       )}
 
       {/* Live Hovered / Selected Computational Callout */}
-      {focusCallout && (
+      {focusCallout && !hideTooltips && (
         <Html position={focusCallout.pos} center={false} zIndexRange={[45, 0]} style={{ pointerEvents: 'none' }}>
           <div className="callout-pin callout-pin--selected">
             <div className="callout-leader" />
@@ -1587,12 +1654,14 @@ const MlpPlanetCoreSystem: React.FC<{
 const PlanetCameraRig: React.FC<{
   config: PlanetaryVisualConfig;
   flight: CameraFlightRequest | null;
+  cancelFlightToken: number;
   blendRef: React.MutableRefObject<TransitionBlendState>;
   onTelemetry: (t: PlanetaryTelemetry) => void;
-}> = ({ config, flight, blendRef, onTelemetry }) => {
+}> = ({ config, flight, cancelFlightToken, blendRef, onTelemetry }) => {
   const { camera } = useThree();
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const flightTweenRef = useRef<gsap.core.Timeline | null>(null);
+  const lastCancelTokenRef = useRef(cancelFlightToken);
   const smoothApproachRef = useRef(0.18);
   const lastTelemetryRef = useRef(0);
   const fpsAccumRef = useRef({ frames: 0, time: 0, fps: 60 });
@@ -1638,6 +1707,20 @@ const PlanetCameraRig: React.FC<{
     );
     flightTweenRef.current = tl;
   }, [flight, camera]);
+
+  useEffect(() => {
+    if (lastCancelTokenRef.current === cancelFlightToken) return;
+    lastCancelTokenRef.current = cancelFlightToken;
+    flightTweenRef.current?.kill();
+    flightTweenRef.current = null;
+  }, [cancelFlightToken]);
+
+  useEffect(
+    () => () => {
+      flightTweenRef.current?.kill();
+    },
+    []
+  );
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -1703,11 +1786,16 @@ export const MlpPlanetScene: React.FC<MlpPlanetSceneProps> = ({
   snapshot,
   config,
   showLandmarkPins,
+  showGlimmer = false,
+  hideTooltips = false,
+  animationRate = 1,
+  cancelFlightToken = 0,
   cameraFlight,
   selectedTileIndex,
   onSelectElement,
   onSwitchBlock,
   onTelemetry,
+  onCaptureBridgeReady,
 }) => {
   const theme = PLANETARY_THEMES[config.shaderTheme];
   const blendRef = useRef<TransitionBlendState>(
@@ -1732,6 +1820,7 @@ export const MlpPlanetScene: React.FC<MlpPlanetSceneProps> = ({
           antialias: true,
           powerPreference: 'high-performance',
           alpha: false,
+          preserveDrawingBuffer: true,
         }}
         onCreated={handleCreated}
       >
@@ -1740,12 +1829,13 @@ export const MlpPlanetScene: React.FC<MlpPlanetSceneProps> = ({
         <directionalLight position={[20, 26, 18]} intensity={1.35} color="#eef6ff" />
         <pointLight position={[-18, -10, -16]} intensity={0.7} color="#58b8ff" />
 
-        <CosmicBackdrop config={config} blendRef={blendRef} />
+        <CosmicBackdrop config={config} blendRef={blendRef} animationRate={animationRate} />
 
         <TensorUniverseSystem
           snapshot={snapshot}
           config={config}
           showLandmarkPins={showLandmarkPins}
+          animationRate={animationRate}
           blendRef={blendRef}
           onSwitchBlock={onSwitchBlock}
           onSelectElement={onSelectElement}
@@ -1755,6 +1845,9 @@ export const MlpPlanetScene: React.FC<MlpPlanetSceneProps> = ({
           snapshot={snapshot}
           config={config}
           showLandmarkPins={showLandmarkPins}
+          showGlimmer={showGlimmer}
+          hideTooltips={hideTooltips}
+          animationRate={animationRate}
           selectedTileIndex={selectedTileIndex}
           blendRef={blendRef}
           onSelectElement={onSelectElement}
@@ -1763,9 +1856,11 @@ export const MlpPlanetScene: React.FC<MlpPlanetSceneProps> = ({
         <PlanetCameraRig
           config={config}
           flight={cameraFlight}
+          cancelFlightToken={cancelFlightToken}
           blendRef={blendRef}
           onTelemetry={onTelemetry}
         />
+        {onCaptureBridgeReady && <PlanetaryCaptureBridgeNode onReady={onCaptureBridgeReady} />}
       </Canvas>
     </div>
   );

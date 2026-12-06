@@ -23,6 +23,7 @@ export interface MlpPlanetControlsProps {
   onChangeProbe: (nextProbe: MlpProbeSelection) => void;
   onSwitchBlock: (blockIndex: number) => void;
   onFlyToAltitude: (stopId: AltitudeStopId) => void;
+  onEnterCinematic: () => void;
 }
 
 const BASIS_OPTIONS: { id: SignalBasis; label: string }[] = [
@@ -70,6 +71,7 @@ export const MlpPlanetControls: React.FC<MlpPlanetControlsProps> = ({
   onChangeProbe,
   onSwitchBlock,
   onFlyToAltitude,
+  onEnterCinematic,
 }) => {
   const [labOpen, setLabOpen] = useState(true);
 
@@ -84,6 +86,9 @@ export const MlpPlanetControls: React.FC<MlpPlanetControlsProps> = ({
           <div className="planet-hud-title-row">
             <span className="planet-orb-dot" />
             <span className="planet-hud-title">MLP PLANET · EXP</span>
+            <button type="button" className="planet-cinematic-btn" onClick={onEnterCinematic}>
+              CINEMA
+            </button>
             <div className="planet-block-tabs">
               {Array.from({ length: snapshot.numLayers }, (_, idx) => (
                 <button
