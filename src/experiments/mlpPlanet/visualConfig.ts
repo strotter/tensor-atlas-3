@@ -115,6 +115,16 @@ export interface AltitudeStop {
   cameraTarget: [number, number, number];
 }
 
+export type PlanetaryCaptureShotId = AltitudeStopId | 'highways' | 'weight-crystal' | 'glimmer';
+
+export interface PlanetaryCaptureShot {
+  id: PlanetaryCaptureShotId;
+  label: string;
+  shortDesc: string;
+  cameraPosition: [number, number, number];
+  cameraTarget: [number, number, number];
+}
+
 export const ALTITUDE_STOPS: readonly AltitudeStop[] = [
   {
     id: 'universe',
@@ -147,6 +157,32 @@ export const ALTITUDE_STOPS: readonly AltitudeStop[] = [
     targetApproach: 0.96,
     cameraPosition: [3.6, 2.4, 7.6],
     cameraTarget: [0, 0, 0],
+  },
+];
+
+/** Repeatable reference compositions, reusing the same coordinates as the altitude flight rig. */
+export const PLANETARY_CAPTURE_SHOTS: readonly PlanetaryCaptureShot[] = [
+  ...ALTITUDE_STOPS,
+  {
+    id: 'highways',
+    label: 'Synaptic highways',
+    shortDesc: 'Mantle-scale view of the existing 4,096 synaptic filaments',
+    cameraPosition: [10.2, 7.4, 16.0],
+    cameraTarget: [0, 0, 0],
+  },
+  {
+    id: 'weight-crystal',
+    label: 'Weight crystal',
+    shortDesc: 'Core view with one existing scalar connection highlighted',
+    cameraPosition: [4.0, 2.8, 7.8],
+    cameraTarget: [0, 0, 0],
+  },
+  {
+    id: 'glimmer',
+    label: 'Glimmer',
+    shortDesc: 'Close planetary portrait of the faceted companion',
+    cameraPosition: [4.2, 9.2, 17.0],
+    cameraTarget: [2.1, 7.1, 0.5],
   },
 ];
 

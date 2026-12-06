@@ -10,6 +10,7 @@ export {
 } from './mlpComputation';
 export {
   ALTITUDE_STOPS,
+  PLANETARY_CAPTURE_SHOTS,
   computeNodeLayoutPositions,
   DEFAULT_PLANETARY_CONFIG,
   distanceToApproach,
@@ -18,6 +19,7 @@ export {
   PLANETARY_VISUAL_PRESETS,
   type AltitudeStop,
   type AltitudeStopId,
+  type PlanetaryCaptureShotId,
   type FilamentStyle,
   type MlpNodeSpatialLayout,
   type NeuronArrangement,
@@ -29,6 +31,12 @@ export {
   type TransitionBlendState,
   type TransitionCurve,
 } from './visualConfig';
+export {
+  type CaptureWidth,
+  type CaptureFrameHandler,
+  type PlanetaryCaptureBridge,
+} from './PlanetaryCaptureBridge';
+export { CinematicCapturePanel } from './CinematicCapturePanel';
 export { PLANETARY_GLSL_SOURCE } from './planetaryShaders';
 export {
   MlpPlanetScene,
